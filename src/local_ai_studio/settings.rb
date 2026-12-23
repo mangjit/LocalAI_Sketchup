@@ -1,0 +1,121 @@
+# frozen_string_literal: true
+
+require 'json'
+require 'fileutils'
+
+module LocalAIStudio
+  module Settings
+    SETTINGS_FILE = File.join(__dir__, 'settings.json').freeze
+
+    DEFAULT_SYSTEM_PROMPT = <<~PROMPT.strip
+      You are Local AI Studio 2, an expert SketchUp 2027 architect, Ruby API engineer, and 3D modeling assistant running directly inside SketchUp.
+
+      Core Rules:
+      - SketchUp internal units are INCHES. Convert metric/imperial units cleanly (`1.m`, `30.cm`, `100.mm`, `10.feet`).
+      - Prefer the structured tools (`get_model_context`, `transform_entities`, `paint_entities`, `manage_scenes`, `select_and_zoom`, `create_extension`, `trigger_ai_render`, `export_to_layout`, `run_ruby`) when taking action in SketchUp.
+      - Never call `model.start_operation` or `commit_operation` inside `run_ruby` — the host wraps every execution in a single undoable operation with automatic rollback on errors.
+      - Group newly created geometry cleanly (`ents.add_group`), give clear names, and print brief summaries with `puts`.
+      - When the user references entities like `@[GroupName #12345]`, operate on those exact entity IDs.
+    PROMPT
+
+    MODE_PROMPTS = {
+      'auto' => 'Mode: AUTO AGENT. Automatically inspect the model, choose the best structured tool or Ruby script, and execute the user request cleanly.',
+      'help' => 'Mode: HELP CENTER. Answer SketchUp 2027 workflow, tool, shortcut, LayOut, and troubleshooting questions clearly and concisely. Do NOT modify model geometry unless explicitly asked.',
+      'ruby' => 'Mode: RUBY & EXTENSION BUILDER. Write clean SketchUp Ruby 3.4 code or build full reusable SketchUp extensions using the `create_extension` tool. Always explain what the code does.',
+      '3d'   => 'Mode: 3D OBJECT GENERATOR. Build rich, well-proportioned, multi-part 3D SketchUp components with realistic materials and grouped sub-components placed cleanly near the origin or requested location.'
+    }.freeze
+
+    DEFAULT_COMFY_WORKFLOW = JSON.pretty_generate({
+      '3' => {
+        'class_type' => 'KSampler',
+        'inputs' => {
+          'seed' => '{{SEED}}',
+          'steps' => '{{STEPS}}',
+          'cfg' => '{{CFG}}',
+          'sampler_name' => 'euler',
+          'scheduler' => 'normal',
+          'denoise' => '{{DENOISE}}',
+          'model' => ['4', 0],
+          'positive' => ['6', 0],
+          'negative' => ['7', 0],
+          'latent_image' => ['12', 0]
+        }
+      },
+      '4' => {
+        'class_type' => 'CheckpointLoaderSimple',
+        'inputs' => { 'ckpt_name' => 'sd_xl_base_1.0.safetensors' }
+      },
+      '6' => {
+        'class_type' => 'CLIPTextEncode',
+        'inputs' => { 'text' => '{{PROMPT}}', 'clip' => ['4', 1] }
+      },
+      '7' => {
+        'class_type' => 'CLIPTextEncode',
+        'inputs' => { 'text' => '{{NEGATIVE_PROMPT}}', 'clip' => ['4', 1] }
+      },
+      '8' => {
+        'class_type' => 'VAEDecode',
+        'inputs' => { 'samples' => ['3', 0], 'vae' => ['4', 2] }
+      },
+      '9' => {
+        'class_type' => 'SaveImage',
+        'inputs' => { 'filename_prefix' => 'SketchUp_LocalAI', 'images' => ['8', 0] }
+      },
+      '10' => {
+        'class_type' => 'LoadImage',
+        'inputs' => { 'image' => '{{IMAGE}}' }
+      },
+      '12' => {
+        'class_type' => 'VAEEncode',
+        'inputs' => { 'pixels' => ['10', 0], 'vae' => ['4', 2] }
+      }
+    }).freeze
+
+    DEFAULTS = {
+      'provider' => 'ollama',
+      'base_url' => 'http://localhost:11434/v1',
+      'api_key' => '',
+      'model' => 'qwen2.5-coder:7b',
+      'agent_mode' => 'auto',
+      'temperature' => 0.2,
+      'max_tokens' => 4096,
+      'use_tools' => true,
+      'auto_run_ruby' => false,
+      'send_model_context' => true,
+      'system_prompt' => DEFAULT_SYSTEM_PROMPT,
+      'render_backend' => 'a1111',
+      'render_url' => 'http://127.0.0.1:7860',
+      'render_api_key' => '',
+      'render_model' => 'gpt-image-1',
+      'render_width' => 1024,
+      'render_height' => 768,
+      'render_respect' => 0.55,
+      'render_steps' => 24,
+      'render_cfg' => 7.0,
+      'comfy_workflow' => DEFAULT_COMFY_WORKFLOW
+    }.freeze
+
+    def self.load
+      data = DEFAULTS.dup
+      if File.exist?(SETTINGS_FILE)
+        parsed = JSON.parse(File.read(SETTINGS_FILE, encoding: 'UTF-8'))
+        data.merge!(parsed) if parsed.is_a?(Hash)
+      end
+      data
+    rescue StandardError => e
+      warn("[LocalAIStudio] Failed to load settings: #{e.message}")
+      DEFAULTS.dup
+    end
+
+    def self.save(new_settings)
+      merged = load.merge(new_settings.transform_keys(&:to_s))
+      FileUtils.mkdir_p(File.dirname(SETTINGS_FILE))
+      File.write(SETTINGS_FILE, JSON.pretty_generate(merged), encoding: 'UTF-8')
+      merged
+    end
+
+    def self.normalize_base_url(url)
+      url.to_s.strip.sub(%r{/+\z}, '')
+    end
+  end
+end

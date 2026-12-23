@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Local AI Studio 2</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171a23;
+    --panel-2: #1f2430;
+    --border: #2c3344;
+    --text: #e6eaf2;
+    --muted: #93a0b8;
+    --accent: #4f8cff;
+    --accent-hover: #3b78f0;
+    --green: #22c55e;
+    --red: #ef4444;
+    --radius: 9px;
+    --mono: Consolas, 'Cascadia Code', 'Courier New', monospace;
+    --sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 13px; overflow: hidden; }
+  .app { display: flex; flex-direction: column; height: 100vh; }
+
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 10px; background: var(--panel); border-bottom: 1px solid var(--border); gap: 6px;
+  }
+  .brand { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13.5px; white-space: nowrap; }
+  .brand-dot { width: 9px; height: 9px; border-radius: 50%; background: linear-gradient(135deg, #38bdf8, #6366f1); }
+  .ver-tag { font-size: 10px; padding: 1px 5px; border-radius: 5px; background: #1e3154; color: #93c5fd; font-weight: 600; }
+  .top-right { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .model-badge {
+    font-size: 11px; color: var(--muted); background: var(--panel-2);
+    border: 1px solid var(--border); padding: 2px 7px; border-radius: 999px;
+    max-width: 145px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .snap-btn {
+    background: transparent; border: 1px solid var(--border); color: var(--muted);
+    border-radius: 5px; padding: 2px 5px; font-size: 10.5px; cursor: pointer;
+  }
+  .snap-btn:hover { color: var(--text); border-color: var(--accent); }
+
+  .tabs { display: flex; background: var(--panel); border-bottom: 1px solid var(--border); padding: 0 8px; gap: 2px; }
+  .tab {
+    padding: 7px 11px; background: transparent; border: none; color: var(--muted);
+    cursor: pointer; font-size: 12.5px; font-weight: 500; border-bottom: 2px solid transparent;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+  .tab-pane { display: none; flex: 1; overflow: hidden; flex-direction: column; }
+  .tab-pane.active { display: flex; }
+
+  /* Mode & action bar */
+  .mode-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 6px 10px; background: #131620; border-bottom: 1px solid var(--border);
+  }
+  .mode-pills { display: flex; gap: 4px; }
+  .mode-pill {
+    background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
+    border-radius: 6px; padding: 3px 8px; font-size: 11.5px; font-weight: 500; cursor: pointer;
+  }
+  .mode-pill:hover { color: var(--text); }
+  .mode-pill.active { background: #1e3154; color: #fff; border-color: var(--accent); }
+
+  .btn-mini {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 3px 7px; font-size: 11.5px; cursor: pointer; white-space: nowrap;
+  }
+  .btn-mini:hover { border-color: var(--accent); }
+  .btn-mini:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .messages { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 9px; }
+  .empty-state { margin: auto; text-align: center; max-width: 340px; color: var(--muted); padding: 12px; }
+  .empty-state h3 { color: var(--text); font-size: 14.5px; margin-bottom: 5px; }
+  .empty-state p { font-size: 12px; line-height: 1.45; }
+
+  .msg { padding: 9px 11px; border-radius: var(--radius); line-height: 1.48; word-wrap: break-word; max-width: 100%; }
+  .msg.user { background: #1e3154; border: 1px solid #2b4a82; align-self: flex-end; max-width: 92%; }
+  .msg.assistant { background: var(--panel); border: 1px solid var(--border); align-self: flex-start; width: 100%; }
+  .msg.error { background: #2c161b; border: 1px solid #7f1d1d; color: #fecaca; }
+  .msg-role { font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin-bottom: 3px; display: flex; justify-content: space-between; }
+
+  .mention-chip {
+    display: inline-block; background: #172554; border: 1px solid #3b82f6; color: #bfdbfe;
+    border-radius: 5px; padding: 0 5px; font-size: 11.5px; cursor: pointer; margin: 0 1px;
+  }
+  .mention-chip:hover { background: #1d4ed8; color: #fff; }
+
+  .code-wrap { margin: 7px 0; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; background: #0b0d12; }
+  .code-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 4px 8px; background: #161a24; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted);
+  }
+  .code-actions { display: flex; gap: 5px; }
+  .code-wrap pre { padding: 9px; overflow-x: auto; font-family: var(--mono); font-size: 11.5px; color: #dbeafe; white-space: pre; }
+  .code-out { padding: 6px 9px; border-top: 1px solid var(--border); font-family: var(--mono); font-size: 11px; background: #10151f; white-space: pre-wrap; }
+  .code-out.ok { color: #86efac; }
+  .code-out.err { color: #fca5a5; }
+
+  .tool-card { background: #131824; border: 1px solid #27324a; border-radius: 7px; padding: 6px 9px; font-size: 11.5px; }
+  .tool-card summary { cursor: pointer; color: #93c5fd; font-weight: 500; }
+  .tool-card pre {
+    margin-top: 5px; padding: 6px; background: #0b0d12; border-radius: 5px;
+    font-family: var(--mono); font-size: 10.5px; overflow-x: auto; color: var(--muted); max-height: 160px;
+  }
+
+  .status-bar { padding: 4px 10px; font-size: 11.5px; color: #93c5fd; background: #111827; border-top: 1px solid var(--border); display: none; align-items: center; justify-content: space-between; }
+  .status-bar.show { display: flex; }
+
+  .composer {
+    padding: 8px 10px; background: var(--panel); border-top: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .dropdown-strip { display: flex; gap: 5px; align-items: center; }
+  .compact-select {
+    flex: 1; min-width: 0; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px; padding: 4px 7px;
+    font-size: 11.5px; font-family: var(--sans); cursor: pointer;
+  }
+  .compact-select:focus { outline: none; border-color: var(--accent); }
+  .composer textarea {
+    width: 100%; min-height: 50px; max-height: 130px; resize: vertical;
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 7px 9px; font-family: var(--sans); font-size: 12.5px;
+  }
+  .composer textarea:focus { outline: none; border-color: var(--accent); }
+  .composer-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .toggle-inline { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); cursor: pointer; user-select: none; }
+  .toggle-inline input { accent-color: var(--accent); }
+
+  .btn {
+    background: var(--accent); color: #fff; border: none; border-radius: 7px;
+    padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .btn:hover { background: var(--accent-hover); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+  .btn-secondary:hover { border-color: var(--accent); background: #262d3d; }
+  .btn-danger { background: #7f1d1d; color: #fee2e2; }
+  .btn-danger:hover { background: #991b1b; }
+
+  .scroll-body { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .card-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); }
+  .field { display: flex; flex-direction: column; gap: 3px; }
+  .field label { font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between; }
+  .field input[type="text"], .field input[type="password"], .field input[type="number"], .field select, .field textarea {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 8px; font-size: 12px; font-family: var(--sans); width: 100%;
+  }
+  .field textarea.mono { font-family: var(--mono); font-size: 11px; min-height: 95px; }
+  .row { display: flex; gap: 7px; align-items: center; }
+  .row > * { flex: 1; }
+  .preset-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+  .preset-btn {
+    padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 11.5px;
+  }
+  .preset-btn.active { border-color: var(--accent); background: #1e3154; color: #fff; }
+
+  .img-box {
+    background: #090b10; border: 1px dashed var(--border); border-radius: 7px;
+    min-height: 155px; display: flex; align-items: center; justify-content: center;
+    overflow: hidden; color: var(--muted); font-size: 11.5px; text-align: center; padding: 6px;
+  }
+  .img-box img { max-width: 100%; max-height: 270px; display: block; object-fit: contain; }
+
+  .toast {
+    position: fixed; bottom: 12px; right: 12px; background: #1e293b; color: #f8fafc;
+    border: 1px solid var(--accent); border-radius: 7px; padding: 7px 11px;
+    font-size: 11.5px; box-shadow: 0 8px 24px rgba(0,0,0,0.45); display: none; z-index: 99; max-width: 300px;
+  }
+  .toast.show { display: block; }
+  .toast.err { border-color: var(--red); background: #2c161b; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span> Local AI Studio <span class="ver-tag">2.0</span>
+    </div>
+    <div class="top-right">
+      <div id="modelBadge" class="model-badge" title="Active Model">Not configured</div>
+      <button class="snap-btn" id="btnSnapLeft" title="Snap Left">&#9703;</button>
+      <button class="snap-btn" id="btnSnapRight" title="Snap Right">&#9704;</button>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="chat">AI Assistant</button>
+    <button class="tab" data-tab="render">AI Render</button>
+    <button class="tab" data-tab="settings">Settings</button>
+  </div>
+
+  <!-- CHAT TAB -->
+  <div id="tab-chat" class="tab-pane active">
+    <div class="mode-bar">
+      <div class="mode-pills" id="modePills">
+        <button class="mode-pill active" data-mode="auto" title="Auto-route tools & modeling">Auto</button>
+        <button class="mode-pill" data-mode="help" title="SketchUp Help & Workflow Q&A">Help</button>
+        <button class="mode-pill" data-mode="ruby" title="Ruby scripts & Create Custom Extensions">Ruby</button>
+        <button class="mode-pill" data-mode="3d" title="Generate detailed 3D objects & components">3D</button>
+      </div>
+      <div style="display:flex;gap:5px;">
+        <button class="btn-mini" id="btnUndo" title="Undo last SketchUp operation">Undo</button>
+        <button class="btn-mini" id="btnClear" title="Start new conversation">New</button>
+      </div>
+    </div>
+
+    <div id="messages" class="messages">
+      <div id="emptyState" class="empty-state">
+        <h3>Local AI Studio 2</h3>
+        <p>Pick a mode above (<b>Auto</b>, <b>Help</b>, <b>Ruby</b>, <b>3D</b>), choose a starter prompt or <b>@entity</b> from the compact dropdowns below, or type your request.</p>
+      </div>
+    </div>
+
+    <div id="chatStatus" class="status-bar">
+      <span id="chatStatusText">Working...</span>
+      <button class="btn-mini" id="btnStop" style="border-color:#ef4444;color:#fca5a5;">Stop</button>
+    </div>
+
+    <div class="composer">
+      <div class="dropdown-strip">
+        <select id="assistantPromptSelect" class="compact-select" title="Pick a ready-to-use Assistant prompt">
+          <option value="">&#128218; Prompt Presets...</option>
+        </select>
+        <select id="mentionSelect" class="compact-select" style="max-width:44%;" title="Insert an @entity, tag, or scene from your active model">
+          <option value="">@ Insert Entity...</option>
+        </select>
+        <button class="btn-mini" id="btnRefreshMentions" title="Refresh active model entities" style="flex:0 0 auto;">&#8635;</button>
+      </div>
+      <textarea id="chatInput" placeholder="Ask SketchUp to model, edit, inspect, build an extension, or render... (Ctrl+Enter)"></textarea>
+      <div class="composer-row">
+        <div style="display:flex;gap:10px;align-items:center;">
+          <label class="toggle-inline"><input type="checkbox" id="chkAttachVp" /> Viewport</label>
+          <label class="toggle-inline"><input type="checkbox" id="chkAutoRun" /> Auto-Run Ruby</label>
+        </div>
+        <button id="btnSend" class="btn">Send</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RENDER TAB -->
+  <div id="tab-render" class="tab-pane">
+    <div class="scroll-body">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <span class="card-title">1. Viewport Capture</span>
+          <button id="btnCaptureVp" class="btn-mini" style="flex:0 0 auto;">Capture Viewport</button>
+        </div>
+        <div id="vpPreviewBox" class="img-box">Click "Capture Viewport" (or Generate to auto-capture)</div>
+      </div>
+
+      <div class="card">
+        <span class="card-title">2. Render Style &amp; Controls</span>
+        <div class="field">
+          <label>Style Preset Prompt</label>
+          <select id="renderPresetSelect" class="compact-select">
+            <option value="">-- Select Architectural / Interior Style Preset --</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Prompt</label>
+          <textarea id="renderPrompt" rows="3" placeholder="Select a style preset above or describe your architectural render..."></textarea>
+        </div>
+        <div class="field">
+          <label>Negative Prompt (A1111 / ComfyUI)</label>
+          <input type="text" id="renderNegPrompt" value="blurry, distorted geometry, watermark, text, low quality, cartoon" />
+        </div>
+        <div class="field">
+          <label><span>Respect Model Geometry</span><span id="respectVal">0.55 (Denoise 0.45)</span></label>
+          <input type="range" id="renderRespect" min="0.10" max="0.90" step="0.05" value="0.55" />
+        </div>
+        <div class="row">
+          <div class="field">
+            <label>Steps</label>
+            <input type="number" id="renderSteps" value="24" min="1" max="80" />
+          </div>
+          <div class="field">
+            <label>CFG</label>
+            <input type="number" id="renderCfg" value="7.0" step="0.5" min="1" max="20" />
+          </div>
+          <div class="field">
+            <label>Size</label>
+            <select id="renderSize">
+              <option value="1024x768">1024 x 768</option>
+              <option value="1280x720">1280 x 720</option>
+              <option value="1024x1024">1024 x 1024</option>
+              <option value="768x512">768 x 512</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <button id="btnRenderGo" class="btn">Generate Render</button>
+          <button id="btnRenderCancel" class="btn btn-danger" style="flex:0 0 auto;display:none;">Cancel</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <span class="card-title">3. Output Render</span>
+          <div style="display:flex;gap:5px;flex:0 0 auto;">
+            <button id="btnSaveRender" class="btn-mini" disabled>Save PNG</button>
+            <button id="btnAddScene" class="btn-mini" disabled>Add as Scene</button>
+          </div>
+        </div>
+        <div id="renderOutBox" class="img-box">Generated render will appear here</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS TAB -->
+  <div id="tab-settings" class="tab-pane">
+    <div class="scroll-body">
+      <div class="card">
+        <span class="card-title">LLM Provider Presets</span>
+        <div class="preset-grid" id="presetGrid">
+          <button class="preset-btn" data-preset="ollama">Ollama (Local)</button>
+          <button class="preset-btn" data-preset="lmstudio">LM Studio (Local)</button>
+          <button class="preset-btn" data-preset="openai">OpenAI</button>
+          <button class="preset-btn" data-preset="openrouter">OpenRouter</button>
+          <button class="preset-btn" data-preset="custom">Custom OpenAI</button>
+        </div>
+
+        <div class="field">
+          <label>OpenAI-Compatible Base URL</label>
+          <input type="text" id="setBaseUrl" placeholder="http://localhost:11434/v1" />
+        </div>
+        <div class="field">
+          <label>API Key (leave blank for Ollama / LM Studio)</label>
+          <input type="password" id="setApiKey" placeholder="sk-..." />
+        </div>
+        <div class="field">
+          <label><span>Model Name</span><span id="connStatus" style="color:var(--green);"></span></label>
+          <div class="row">
+            <input type="text" id="setModel" placeholder="qwen2.5-coder:7b or gpt-4o" />
+            <button id="btnFetchModels" class="btn btn-secondary" style="flex:0 0 auto;">Fetch Models</button>
+          </div>
+          <select id="modelSelect" style="margin-top:4px;display:none;"></select>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label>Temperature</label>
+            <input type="number" id="setTemp" step="0.1" min="0" max="2" value="0.2" />
+          </div>
+          <div class="field">
+            <label>Max Tokens</label>
+            <input type="number" id="setMaxTokens" step="256" min="256" max="32768" value="4096" />
+          </div>
+        </div>
+        <label class="toggle-inline"><input type="checkbox" id="setUseTools" checked /> Enable OpenAI Tool Calling (auto fallback if unsupported)</label>
+        <label class="toggle-inline"><input type="checkbox" id="setSendContext" checked /> Include Active Model Context automatically</label>
+        <div class="field">
+          <label>System Prompt</label>
+          <textarea id="setSysPrompt" class="mono" rows="4"></textarea>
+        </div>
+      </div>
+
+      <div class="card">
+        <span class="card-title">Local / Custom AI Render Backend</span>
+        <div class="field">
+          <label>Backend Type</label>
+          <select id="setRenderBackend">
+            <option value="a1111">Automatic1111 / SD Forge WebUI (Local)</option>
+            <option value="comfyui">ComfyUI (Local)</option>
+            <option value="openai">OpenAI-Compatible Images API (/v1/images/edits)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Render Server URL</label>
+          <input type="text" id="setRenderUrl" placeholder="http://127.0.0.1:7860" />
+        </div>
+        <div class="row">
+          <div class="field">
+            <label>Render API Key (optional)</label>
+            <input type="password" id="setRenderKey" placeholder="Optional" />
+          </div>
+          <div class="field">
+            <label>Render Model (OpenAI mode)</label>
+            <input type="text" id="setRenderModel" placeholder="gpt-image-1" />
+          </div>
+        </div>
+        <div class="field" id="comfyWfWrap">
+          <label>ComfyUI Workflow JSON ({{IMAGE}}, {{PROMPT}}, {{NEGATIVE_PROMPT}}, {{DENOISE}}, {{STEPS}}, {{CFG}}, {{SEED}})</label>
+          <textarea id="setComfyWf" class="mono" rows="6"></textarea>
+        </div>
+      </div>
+
+      <button id="btnSaveSettings" class="btn">Save Settings</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+(function() {
+  const PRESETS = {
+    ollama:     { base_url: 'http://localhost:11434/v1', model: 'qwen2.5-coder:7b' },
+    lmstudio:   { base_url: 'http://localhost:1234/v1',  model: 'local-model' },
+    openai:     { base_url: 'https://api.openai.com/v1', model: 'gpt-4o' },
+    openrouter: { base_url: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-3.7-sonnet' },
+    custom:     { base_url: 'http://localhost:8000/v1',  model: '' }
+  };
+
+  const ASSISTANT_PROMPTS = {
+    'Modeling & 3D': [
+      { mode: '3d',   title: 'Modern Wooden Pergola (4m x 3m)', prompt: 'Create a modern wooden pergola 4m x 3m x 2.8m tall with 4 square 15cm posts, perimeter beams, and 8 evenly spaced roof rafters, grouped cleanly and named "Modern Pergola".' },
+      { mode: '3d',   title: 'Spiral Staircase (14 Steps)', prompt: 'Create a spiral staircase with 14 wooden treads, 1.2m outer radius, 2.8m total height, and a central 12cm steel column, grouped cleanly.' },
+      { mode: '3d',   title: 'Architectural Room Shell (5m x 4m)', prompt: 'Create a 5m x 4m x 3m tall room with 15cm thick walls, a floor slab, a 2.4m x 1.8m window opening on the front wall, and a 0.9m x 2.1m door opening on the left wall. Group walls and floor on separate tags.' },
+      { mode: '3d',   title: 'Fluted Wood Accent Wall', prompt: 'Create a vertical fluted wood accent wall 3.2m wide x 2.8m high with 3cm wide slats spaced 1.5cm apart on a dark backing panel, grouped cleanly.' },
+      { mode: '3d',   title: 'H-Shaped Steel Column Profile', prompt: 'Create an H-shaped structural steel I-beam profile 20cm x 20cm with 1.5cm flange/web thickness extruded 3.2m vertically as a named component.' }
+    ],
+    'Edit & Organize': [
+      { mode: 'auto', title: 'Inspect Active Model Summary', prompt: 'Inspect my active SketchUp model and summarize all top-level groups, components, dimensions, tags, materials, and scenes.' },
+      { mode: 'auto', title: 'Scale, Rotate & Copy Selection', prompt: 'Scale the selected component by 10cm along the X-axis, rotate 45 degrees around Z, and copy it twice at 1.5m intervals.' },
+      { mode: 'auto', title: 'Paint & Move Selection', prompt: 'Paint the selected group in matte charcoal (#2E3238) and move it 40cm along the Z-axis.' },
+      { mode: 'auto', title: 'Organize Model onto Architectural Tags', prompt: 'Inspect top-level groups/components, create clean architectural tags (Walls, Floors, Furniture, Lighting, Structure, Site), and assign matching objects.' },
+      { mode: 'auto', title: 'Material & Component Quantity Takeoff', prompt: 'Calculate total face area per material and count all component instances in the active model, and print a clean takeoff table.' }
+    ],
+    'Help & Workflows': [
+      { mode: 'help', title: 'How to Use the Follow Me Tool', prompt: 'Explain step-by-step how to use the Follow Me tool in SketchUp 2027 to create crown molding, curved pipes, and revolved profiles without missing small faces.' },
+      { mode: 'help', title: 'Best Practices for Tags & Groups', prompt: 'Explain the golden rule for Tags, Groups, and Components in SketchUp so raw geometry never sticks together or breaks scene visibility.' },
+      { mode: 'help', title: 'Workflow Tips for Elevations & Plans', prompt: 'Give me a clean SketchUp 2027 workflow for creating crisp 2D floor plans and interior elevations with Section Planes, Parallel Projection, Styles, and LayOut.' },
+      { mode: 'help', title: 'How to Purge & Optimize Heavy Models', prompt: 'Give me a practical checklist to speed up a slow SketchUp model (purge unused, component poly counts, tags, shadows, profile edges).' }
+    ],
+    'Ruby & Custom Extensions': [
+      { mode: 'ruby', title: 'Create Reusable Array Copy Extension', prompt: 'Use create_extension to build and install a reusable SketchUp extension called "Quick Array Copy" that prompts for count and X spacing (in cm) and arrays the selected component.' },
+      { mode: 'ruby', title: 'Create 10 Spheres in a Row', prompt: 'Write and run Ruby code to create 10 smooth spheres (25cm radius) spaced 80cm apart in a row, each inside its own named group.' },
+      { mode: 'ruby', title: 'Batch Rename Selected Groups', prompt: 'Write and run a Ruby script that renames all currently selected groups sequentially as "Panel_01", "Panel_02", "Panel_03", etc.' },
+      { mode: 'ruby', title: 'Create Interior Material Swatch Palette', prompt: 'Create 6 architectural materials in the model: Warm Oak (#B6895B), Travertine (#DDD5C7), Brushed Brass (#C5A358), Matte Black (#222428), Sage Plaster (#8E9B8C), and Linen White (#F3F0E8).' }
+    ],
+    'Scenes, Render & LayOut': [
+      { mode: 'auto', title: 'Create Plan, Elevations & Iso Scenes', prompt: 'Create 4 clean SketchUp scenes: "Plan Top" (top view), "Front Elevation", "Right Elevation", and "Perspective Iso" using manage_scenes.' },
+      { mode: 'auto', title: 'Render Current View via AI Render', prompt: 'Trigger AI Render on the current SketchUp viewport with a photorealistic warm modern architectural golden-hour daylight style.' },
+      { mode: 'auto', title: 'Export All Scenes to LayOut (.layout)', prompt: 'Export all scenes in my active SketchUp model into a multi-page .layout document using export_to_layout.' }
+    ]
+  };
+
+  const RENDER_PRESETS = [
+    { name: 'Photorealistic Exterior (Daylight)', respect: 0.55,
+      prompt: 'Photorealistic architectural exterior photography, crisp natural daylight, realistic concrete, timber cladding, low-iron architectural glass reflections, subtle landscaping, clear sky with soft clouds, 35mm architectural tilt-shift lens, ultra-detailed, V-Ray / Corona quality',
+      neg: 'blurry, distorted geometry, warped lines, cartoon, oversaturated, watermark, text, lowres, crooked walls' },
+    { name: 'Modern Warm Interior (Soft Sun)', respect: 0.55,
+      prompt: 'Photorealistic modern luxury interior architectural photography, soft natural sunlight streaming through windows, warm oak wood flooring, subtle plaster walls, refined fabric textures, realistic global illumination and soft contact shadows, ArchDaily style, 8k',
+      neg: 'blurry, distorted furniture, crooked geometry, overexposed, plastic look, cartoon, watermark, text, noise' },
+    { name: 'Golden Hour / Dusk Glow', respect: 0.50,
+      prompt: 'Architectural photography at golden hour sunset, warm amber low-angle sunlight casting long soft shadows, warm 2700K interior lights glowing through windows, twilight blue-orange sky gradient, realistic reflections, magazine cover quality',
+      neg: 'blurry, distorted geometry, harsh neon, cartoon, watermark, text, flat lighting, low quality' },
+    { name: 'Night Architectural Lighting (Blue Hour)', respect: 0.50,
+      prompt: 'Architectural blue-hour night photography, deep twilight sky, warm recessed architectural LED facade lighting, glowing interior rooms, subtle pathway landscape uplights, realistic glass reflections, crisp sharp structural edges',
+      neg: 'daylight, blown-out highlights, distorted lines, blurry, cartoon, watermark, text, grainy' },
+    { name: 'Scandinavian Minimalist Interior', respect: 0.55,
+      prompt: 'Scandinavian minimalist interior design photography, bright diffused northern daylight, pale bleached ash wood, matte white walls, linen and boucle textiles, clean uncluttered lines, soft natural shadows, calm architectural atmosphere',
+      neg: 'cluttered, dark, gaudy colors, distorted geometry, blurry, cartoon, watermark, text' },
+    { name: 'Luxury Wood & Calacatta Marble', respect: 0.55,
+      prompt: 'High-end bespoke architectural interior, bookmatched Calacatta marble, fluted walnut millwork, brushed bronze accents, warm architectural cove lighting, hyper-realistic PBR material reflections, Architectural Digest photography',
+      neg: 'cheap textures, distorted geometry, blurry, flat lighting, cartoon, watermark, text' },
+    { name: 'Architectural Watercolor Illustration', respect: 0.60,
+      prompt: 'Hand-painted architectural watercolor illustration with delicate fine-liner ink outlines, soft translucent color washes, atmospheric sky, gentle foliage accents, textured cold-press watercolor paper, studio presentation rendering',
+      neg: 'photorealistic, 3d plastic render, heavy black outlines, distorted perspective, blurry, watermark, text' },
+    { name: 'Pencil & Marker Concept Sketch', respect: 0.65,
+      prompt: 'Professional architect hand-drawn perspective sketch, crisp graphite pencil linework with Copic alcohol marker shading, subtle warm architectural accents, expressive hatching on white sketchbook paper',
+      neg: 'photorealistic, cluttered, distorted geometry, neon colors, blurry, watermark, text' },
+    { name: 'White Clay / Basswood Maquette', respect: 0.65,
+      prompt: 'Minimalist architectural scale model photograph, matte white museum board and basswood maquette, soft studio softbox lighting, crisp ambient occlusion shadows, subtle shallow depth of field, clean design review aesthetic',
+      neg: 'colorful textures, busy background, distorted geometry, blurry, cartoon, watermark, text' },
+    { name: 'Aerial Drone Site & Landscape', respect: 0.55,
+      prompt: 'Photorealistic architectural drone aerial photography, realistic surrounding greenery, mature trees, paved walkways, natural sunlight and crisp building shadows, true-to-scale urban or residential site context, ultra-sharp',
+      neg: 'distorted buildings, warped roads, toy-like tilt shift blur, cartoon, watermark, text, lowres' }
+  ];
+
+  let state = {
+    settings: {},
+    agentMode: 'auto',
+    busy: false,
+    vpBase64: '',
+    renderBase64: '',
+    codeBlocks: {},
+    blockSeq: 0,
+    flatPrompts: []
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function callRuby(action, payload) {
+    if (window.sketchup && typeof window.sketchup[action] === 'function') {
+      if (payload === undefined) window.sketchup[action]();
+      else window.sketchup[action](typeof payload === 'string' ? payload : JSON.stringify(payload));
+    }
+  }
+
+  function showToast(msg, isErr) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.className = 'toast show' + (isErr ? ' err' : '');
+    clearTimeout(t._timer);
+    t._timer = setTimeout(() => { t.className = 'toast'; }, 3200);
+  }
+
+  function escapeHtml(s) {
+    return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function switchTab(tabName) {
+    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabName));
+  }
+
+  function setMode(mode) {
+    state.agentMode = mode;
+    document.querySelectorAll('.mode-pill').forEach(p => p.classList.toggle('active', p.dataset.mode === mode));
+    callRuby('save_settings', { agent_mode: mode });
+  }
+
+  function setBusy(isBusy, text) {
+    state.busy = isBusy;
+    $('btnSend').disabled = isBusy;
+    $('chatStatus').className = isBusy ? 'status-bar show' : 'status-bar';
+    if (text) $('chatStatusText').textContent = text;
+  }
+
+  // Tabs & Mode Pills & Snap Buttons
+  document.querySelectorAll('.tab').forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
+  document.querySelectorAll('.mode-pill').forEach(btn => btn.addEventListener('click', () => setMode(btn.dataset.mode)));
+  $('btnSnapLeft').addEventListener('click', () => callRuby('snap_dialog', 'left'));
+  $('btnSnapRight').addEventListener('click', () => callRuby('snap_dialog', 'right'));
+
+  // Populate compact Prompt Dropdowns
+  function initDropdowns() {
+    const pSel = $('assistantPromptSelect');
+    state.flatPrompts = [];
+    Object.entries(ASSISTANT_PROMPTS).forEach(([cat, items]) => {
+      const grp = document.createElement('optgroup');
+      grp.label = cat;
+      items.forEach(item => {
+        const idx = state.flatPrompts.length;
+        state.flatPrompts.push(item);
+        const opt = document.createElement('option');
+        opt.value = String(idx);
+        opt.textContent = item.title;
+        grp.appendChild(opt);
+      });
+      pSel.appendChild(grp);
+    });
+
+    pSel.addEventListener('change', () => {
+      const idx = Number(pSel.value);
+      const item = state.flatPrompts[idx];
+      if (item) {
+        if (item.mode) setMode(item.mode);
+        $('chatInput').value = item.prompt;
+        $('chatInput').focus();
+      }
+      pSel.value = '';
+    });
+
+    const rSel = $('renderPresetSelect');
+    RENDER_PRESETS.forEach((p, idx) => {
+      const opt = document.createElement('option');
+      opt.value = String(idx);
+      opt.textContent = `${p.name} (Respect ${p.respect.toFixed(2)})`;
+      rSel.appendChild(opt);
+    });
+
+    rSel.addEventListener('change', () => {
+      if (rSel.value === '') return;
+      const p = RENDER_PRESETS[Number(rSel.value)];
+      if (!p) return;
+      $('renderPrompt').value = p.prompt;
+      $('renderNegPrompt').value = p.neg;
+      $('renderRespect').value = p.respect;
+      $('respectVal').textContent = `${p.respect.toFixed(2)} (Denoise ${(1 - p.respect).toFixed(2)})`;
+      showToast(`Applied "${p.name}"`);
+    });
+
+    $('mentionSelect').addEventListener('change', () => {
+      const val = $('mentionSelect').value;
+      if (!val) return;
+      const ta = $('chatInput');
+      const prefix = ta.value && !ta.value.endsWith(' ') ? ' ' : '';
+      ta.value += prefix + val + ' ';
+      ta.focus();
+      $('mentionSelect').value = '';
+    });
+
+    $('btnRefreshMentions').addEventListener('click', () => callRuby('refresh_mentions'));
+  }
+
+  function populateMentions(data) {
+    const sel = $('mentionSelect');
+    sel.innerHTML = '<option value="">@ Insert Entity...</option>';
+    if (!data || !data.ok) return;
+
+    if (data.objects && data.objects.length) {
+      const g = document.createElement('optgroup');
+      g.label = `Groups & Components (${data.objects.length})`;
+      data.objects.forEach(o => {
+        const opt = document.createElement('option');
+        opt.value = `@[${o.label} #${o.id}]`;
+        opt.textContent = `${o.label} (#${o.id})`;
+        g.appendChild(opt);
+      });
+      sel.appendChild(g);
+    }
+    if (data.tags && data.tags.length) {
+      const g = document.createElement('optgroup');
+      g.label = `Tags (${data.tags.length})`;
+      data.tags.forEach(t => {
+        const opt = document.createElement('option');
+        opt.value = `@Tag:${t}`;
+        opt.textContent = t;
+        g.appendChild(opt);
+      });
+      sel.appendChild(g);
+    }
+    if (data.scenes && data.scenes.length) {
+      const g = document.createElement('optgroup');
+      g.label = `Scenes (${data.scenes.length})`;
+      data.scenes.forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = `@Scene:${s}`;
+        opt.textContent = s;
+        g.appendChild(opt);
+      });
+      sel.appendChild(g);
+    }
+  }
+
+  // Provider presets
+  document.querySelectorAll('.preset-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.preset;
+      const p = PRESETS[key];
+      document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      if (p) {
+        $('setBaseUrl').value = p.base_url;
+        if (p.model) $('setModel').value = p.model;
+      }
+      state.settings.provider = key;
+    });
+  });
+
+  $('setRenderBackend').addEventListener('change', () => {
+    const b = $('setRenderBackend').value;
+    if (b === 'a1111' && (!$('setRenderUrl').value || $('setRenderUrl').value.includes('8188') || $('setRenderUrl').value.includes('openai'))) {
+      $('setRenderUrl').value = 'http://127.0.0.1:7860';
+    } else if (b === 'comfyui' && (!$('setRenderUrl').value || $('setRenderUrl').value.includes('7860') || $('setRenderUrl').value.includes('openai'))) {
+      $('setRenderUrl').value = 'http://127.0.0.1:8188';
+    } else if (b === 'openai' && (!$('setRenderUrl').value || $('setRenderUrl').value.includes('127.0.0.1'))) {
+      $('setRenderUrl').value = 'https://api.openai.com/v1';
+    }
+    $('comfyWfWrap').style.display = (b === 'comfyui') ? 'flex' : 'none';
+  });
+
+  $('renderRespect').addEventListener('input', () => {
+    const r = parseFloat($('renderRespect').value);
+    $('respectVal').textContent = `${r.toFixed(2)} (Denoise ${(1 - r).toFixed(2)})`;
+  });
+
+  function formatText(txt) {
+    return escapeHtml(txt)
+      .replace(/@\[([^\]]+?) #(\d+)\]/g, '<span class="mention-chip" onclick="window.LocalAI.zoomEntity($2)" title="Click to select & zoom in SketchUp">@$1</span>')
+      .replace(/`([^`]+)`/g, '<code style="background:#0b0d12;padding:1px 5px;border-radius:4px;font-family:var(--mono);font-size:11.5px;">$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+      .replace(/\n/g, '<br>');
+  }
+
+  function renderMarkdownWithRubyBlocks(md, autoRun) {
+    const parts = [];
+    const regex = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
+    let last = 0, m;
+    const blocksToAutoRun = [];
+
+    while ((m = regex.exec(md)) !== null) {
+      if (m.index > last) parts.push(formatText(md.slice(last, m.index)));
+      const lang = (m[1] || 'text').toLowerCase();
+      const code = m[2].replace(/\s+$/, '');
+      const bid = 'blk_' + (++state.blockSeq);
+      state.codeBlocks[bid] = code;
+      const isRuby = (lang === 'ruby' || lang === 'rb');
+      if (isRuby && autoRun) blocksToAutoRun.push(bid);
+
+      parts.push(
+        `<div class="code-wrap" id="${bid}">` +
+          `<div class="code-head"><span>${escapeHtml(lang)}</span>` +
+            `<div class="code-actions">` +
+              (isRuby ? `<button class="btn-mini" onclick="window.LocalAI.runBlock('${bid}')" style="border-color:#22c55e;color:#86efac;">&#9654; Run</button>` : '') +
+              `<button class="btn-mini" onclick="window.LocalAI.copyBlock('${bid}')">Copy</button>` +
+            `</div>` +
+          `</div>` +
+          `<pre>${escapeHtml(code)}</pre>` +
+          `<div class="code-out" id="${bid}_out" style="display:none;"></div>` +
+        `</div>`
+      );
+      last = regex.lastIndex;
+    }
+    if (last < md.length) parts.push(formatText(md.slice(last)));
+    setTimeout(() => blocksToAutoRun.forEach(bid => window.LocalAI.runBlock(bid)), 60);
+    return parts.join('');
+  }
+
+  function appendMessage(role, html, extraMeta) {
+    const empty = $('emptyState');
+    if (empty) empty.style.display = 'none';
+    const box = $('messages');
+    const div = document.createElement('div');
+    div.className = 'msg ' + role;
+    const label = role === 'user' ? 'You' : (role === 'error' ? 'Error' : 'Studio 2');
+    div.innerHTML = `<div class="msg-role"><span>${label}</span><span>${escapeHtml(extraMeta || '')}</span></div><div>${html}</div>`;
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function appendToolCard(ev) {
+    const empty = $('emptyState');
+    if (empty) empty.style.display = 'none';
+    const box = $('messages');
+    const ok = !(ev.result && ev.result.ok === false);
+    const det = document.createElement('details');
+    det.className = 'tool-card';
+    det.innerHTML =
+      `<summary>${ok ? '&#9989;' : '&#10060;'} Tool: <code>${escapeHtml(ev.name)}</code></summary>` +
+      `<pre><b>Args:</b>\n${escapeHtml(JSON.stringify(ev.args, null, 2))}\n\n<b>Result:</b>\n${escapeHtml(JSON.stringify(ev.result, null, 2))}</pre>`;
+    box.appendChild(det);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function sendChat() {
+    if (state.busy) return;
+    const prompt = $('chatInput').value.trim();
+    if (!prompt) return;
+    const attachVp = $('chkAttachVp').checked;
+    $('chatInput').value = '';
+    appendMessage('user', formatText(prompt), `${state.agentMode.toUpperCase()}${attachVp ? ' + VP' : ''}`);
+    setBusy(true, 'Sending request...');
+    callRuby('send_chat', { prompt: prompt, attach_viewport: attachVp, agent_mode: state.agentMode });
+  }
+
+  $('btnSend').addEventListener('click', sendChat);
+  $('chatInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendChat(); }
+  });
+  $('btnStop').addEventListener('click', () => callRuby('cancel_request'));
+  $('btnUndo').addEventListener('click', () => callRuby('undo_last'));
+  $('btnClear').addEventListener('click', () => callRuby('clear_chat'));
+  $('chkAutoRun').addEventListener('change', () => {
+    state.settings.auto_run_ruby = $('chkAutoRun').checked;
+    callRuby('save_settings', { auto_run_ruby: state.settings.auto_run_ruby });
+  });
+
+  // Render controls
+  $('btnCaptureVp').addEventListener('click', () => {
+    const [w, h] = $('renderSize').value.split('x').map(Number);
+    callRuby('capture_viewport', { width: w, height: h });
+  });
+
+  $('btnRenderGo').addEventListener('click', () => {
+    const prompt = $('renderPrompt').value.trim();
+    if (!prompt) { showToast('Select a style preset or enter a prompt first.', true); return; }
+    const [w, h] = $('renderSize').value.split('x').map(Number);
+    $('btnRenderGo').disabled = true;
+    $('btnRenderCancel').style.display = 'inline-block';
+    $('renderOutBox').innerHTML = 'Rendering... (10–60s on local GPUs)';
+    callRuby('render_generate', {
+      prompt: prompt,
+      negative_prompt: $('renderNegPrompt').value,
+      respect: parseFloat($('renderRespect').value),
+      steps: parseInt($('renderSteps').value, 10) || 24,
+      cfg: parseFloat($('renderCfg').value) || 7.0,
+      width: w, height: h,
+      image_base64: state.vpBase64
+    });
+  });
+
+  $('btnRenderCancel').addEventListener('click', () => {
+    callRuby('cancel_request');
+    $('btnRenderGo').disabled = false;
+    $('btnRenderCancel').style.display = 'none';
+  });
+
+  $('btnSaveRender').addEventListener('click', () => {
+    if (state.renderBase64) callRuby('save_render_png', { image_base64: state.renderBase64 });
+  });
+
+  $('btnAddScene').addEventListener('click', () => {
+    if (state.renderBase64) {
+      const name = ($('renderPrompt').value.trim().slice(0, 28) || 'AI Render');
+      callRuby('add_render_scene', { image_base64: state.renderBase64, scene_name: name });
+    }
+  });
+
+  // Settings
+  $('btnFetchModels').addEventListener('click', () => {
+    $('connStatus').textContent = 'Connecting...';
+    $('connStatus').style.color = '#93c5fd';
+    callRuby('fetch_models', { base_url: $('setBaseUrl').value.trim(), api_key: $('setApiKey').value.trim() });
+  });
+  $('modelSelect').addEventListener('change', () => {
+    if ($('modelSelect').value) $('setModel').value = $('modelSelect').value;
+  });
+  $('btnSaveSettings').addEventListener('click', () => {
+    callRuby('save_settings', {
+      provider: state.settings.provider || 'custom',
+      base_url: $('setBaseUrl').value.trim(),
+      api_key: $('setApiKey').value.trim(),
+      model: $('setModel').value.trim(),
+      agent_mode: state.agentMode,
+      temperature: parseFloat($('setTemp').value) || 0.2,
+      max_tokens: parseInt($('setMaxTokens').value, 10) || 4096,
+      use_tools: $('setUseTools').checked,
+      send_model_context: $('setSendContext').checked,
+      auto_run_ruby: $('chkAutoRun').checked,
+      system_prompt: $('setSysPrompt').value,
+      render_backend: $('setRenderBackend').value,
+      render_url: $('setRenderUrl').value.trim(),
+      render_api_key: $('setRenderKey').value.trim(),
+      render_model: $('setRenderModel').value.trim(),
+      comfy_workflow: $('setComfyWf').value
+    });
+  });
+
+  function applySettingsToForm(s) {
+    state.settings = s || {};
+    state.agentMode = s.agent_mode || 'auto';
+    document.querySelectorAll('.mode-pill').forEach(p => p.classList.toggle('active', p.dataset.mode === state.agentMode));
+    $('setBaseUrl').value = s.base_url || '';
+    $('setApiKey').value = s.api_key || '';
+    $('setModel').value = s.model || '';
+    $('setTemp').value = (s.temperature !== undefined) ? s.temperature : 0.2;
+    $('setMaxTokens').value = s.max_tokens || 4096;
+    $('setUseTools').checked = s.use_tools !== false;
+    $('setSendContext').checked = s.send_model_context !== false;
+    $('chkAutoRun').checked = !!s.auto_run_ruby;
+    $('setSysPrompt').value = s.system_prompt || '';
+
+    $('setRenderBackend').value = s.render_backend || 'a1111';
+    $('setRenderUrl').value = s.render_url || 'http://127.0.0.1:7860';
+    $('setRenderKey').value = s.render_api_key || '';
+    $('setRenderModel').value = s.render_model || 'gpt-image-1';
+    $('setComfyWf').value = s.comfy_workflow || '';
+    $('comfyWfWrap').style.display = ($('setRenderBackend').value === 'comfyui') ? 'flex' : 'none';
+
+    document.querySelectorAll('.preset-btn').forEach(b => b.classList.toggle('active', b.dataset.preset === s.provider));
+    $('modelBadge').textContent = s.model ? `${s.provider || 'AI'}: ${s.model}` : 'Set Model';
+  }
+
+  window.LocalAI = {
+    runBlock(bid) {
+      const code = state.codeBlocks[bid];
+      if (!code) return;
+      const out = $(bid + '_out');
+      if (out) { out.style.display = 'block'; out.className = 'code-out'; out.textContent = 'Running in SketchUp...'; }
+      callRuby('run_ruby_snippet', { block_id: bid, code: code });
+    },
+    copyBlock(bid) {
+      const code = state.codeBlocks[bid] || '';
+      if (navigator.clipboard) navigator.clipboard.writeText(code);
+      showToast('Copied Ruby snippet');
+    },
+    zoomEntity(id) {
+      callRuby('zoom_entity', { id: id });
+    },
+    onRubyEvent(eventName, data) {
+      switch (eventName) {
+        case 'settings_loaded': applySettingsToForm(data); break;
+        case 'mentions_loaded': populateMentions(data); break;
+        case 'settings_saved':
+          if (data.ok) { applySettingsToForm(data.settings); showToast('Settings saved'); }
+          else showToast('Save failed: ' + data.error, true);
+          break;
+        case 'models_fetched':
+          if (data.ok) {
+            $('connStatus').textContent = `Connected (${data.models.length} models, ${data.elapsed_ms}ms)`;
+            $('connStatus').style.color = '#22c55e';
+            const sel = $('modelSelect');
+            sel.innerHTML = '<option value="">-- Select fetched model --</option>' +
+              data.models.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+            sel.style.display = data.models.length ? 'block' : 'none';
+            if (data.models.length && !$('setModel').value) $('setModel').value = data.models[0];
+          } else {
+            $('connStatus').textContent = 'Failed';
+            $('connStatus').style.color = '#ef4444';
+            showToast(data.error || 'Connection failed', true);
+          }
+          break;
+        case 'chat_status': setBusy(true, data.text); break;
+        case 'chat_tool_event': appendToolCard(data); break;
+        case 'chat_assistant_message': {
+          const meta = data.usage && data.usage.total_tokens ? `${data.usage.total_tokens} tok` : '';
+          appendMessage('assistant', renderMarkdownWithRubyBlocks(data.content || '', !!data.auto_run_ruby), meta);
+          break;
+        }
+        case 'chat_done': setBusy(false); break;
+        case 'chat_error': setBusy(false); appendMessage('error', formatText(data.error || 'Unknown error')); break;
+        case 'chat_cleared': setBusy(false); $('messages').innerHTML = ''; showToast('Started a new chat'); break;
+        case 'request_cancelled':
+          setBusy(false);
+          $('btnRenderGo').disabled = false;
+          $('btnRenderCancel').style.display = 'none';
+          showToast('Cancelled');
+          break;
+        case 'ruby_snippet_result': {
+          const out = $(data.block_id + '_out');
+          if (out) {
+            out.style.display = 'block';
+            out.className = 'code-out ' + (data.ok ? 'ok' : 'err');
+            out.textContent = data.ok
+              ? ((data.stdout ? data.stdout + '\n' : '') + '=> ' + data.result)
+              : ('Error: ' + data.error + (data.stdout ? '\n' + data.stdout : ''));
+          }
+          break;
+        }
+        case 'bridge_render_started':
+          switchTab('render');
+          if (data.prompt) $('renderPrompt').value = data.prompt;
+          $('btnRenderGo').disabled = true;
+          $('btnRenderCancel').style.display = 'inline-block';
+          $('renderOutBox').innerHTML = 'Rendering from Chat Assistant...';
+          break;
+        case 'viewport_captured':
+          if (data.ok) {
+            state.vpBase64 = data.base64;
+            $('vpPreviewBox').innerHTML = `<img src="data:image/png;base64,${data.base64}" alt="Viewport" />`;
+          } else showToast('Capture failed: ' + data.error, true);
+          break;
+        case 'render_result':
+          $('btnRenderGo').disabled = false;
+          $('btnRenderCancel').style.display = 'none';
+          if (data.ok) {
+            state.renderBase64 = data.image_base64;
+            $('renderOutBox').innerHTML = `<img src="data:image/png;base64,${data.image_base64}" alt="Render" />`;
+            $('btnSaveRender').disabled = false;
+            $('btnAddScene').disabled = false;
+            showToast('Render complete!');
+          } else {
+            $('renderOutBox').innerHTML = `<span style="color:#fca5a5;padding:10px;">${escapeHtml(data.error || 'Render failed')}</span>`;
+            showToast(data.error || 'Render failed', true);
+          }
+          break;
+        case 'toast':
+          if (data.cancelled) break;
+          if (data.ok) showToast(data.message || (data.scene ? `Added scene "${data.scene}"` : (data.path ? `Saved to ${data.path}` : (data.selected_count ? `Zoomed to ${data.selected_count} item(s)` : 'Done'))));
+          else showToast(data.error || 'Action failed', true);
+          break;
+      }
+    }
+  };
+
+  window.addEventListener('DOMContentLoaded', () => {
+    initDropdowns();
+    callRuby('ready');
+  });
+})();
+</script>
+</body>
+</html>

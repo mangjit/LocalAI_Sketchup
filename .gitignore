@@ -1,0 +1,14 @@
+# User runtime settings (may contain API keys)
+settings.json
+**/settings.json
+
+# Build artifacts
+dist/
+*.rbz
+SHA256SUMS.txt
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
