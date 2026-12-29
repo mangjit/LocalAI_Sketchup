@@ -764,15 +764,41 @@ module LocalAIStudio
       model.start_operation('Local AI Delete', true)
       begin
         deleted_info = []
+        parent_watchers = {}
         records.each do |rec|
           ent = rec[:entity]
           next unless ent && ent.valid?
+          if rec[:depth] > 0 && rec[:path].length >= 2
+            parent_name = rec[:path][-2]
+            parent_ent = ent.parent.respond_to?(:instances) ? ent.parent.instances.first : nil
+            if parent_ent && parent_ent.valid? && !parent_watchers.key?(parent_ent.entityID)
+              gp_ent = parent_ent.parent.respond_to?(:instances) ? parent_ent.parent.instances.first : nil
+              parent_watchers[parent_ent.entityID] = {
+                entity: parent_ent,
+                id: parent_ent.entityID,
+                name: parent_name,
+                grandparent_id: gp_ent && gp_ent.valid? ? gp_ent.entityID : nil,
+                grandparent_name: rec[:path].length >= 3 ? rec[:path][-3] : 'Model Top-Level'
+              }
+            end
+          end
           deleted_info << { id: ent.entityID, name: entity_display_name(ent), path: rec[:path].join(' > ') }
           ent.erase!
         end
         model.commit_operation
         model.active_view.invalidate
-        { ok: true, deleted_count: deleted_info.length, deleted: deleted_info }
+
+        auto_removed_parents = parent_watchers.values.select { |pw| !pw[:entity].valid? || pw[:entity].deleted? }.map do |pw|
+          {
+            id: pw[:id],
+            name: pw[:name],
+            note: "SketchUp automatically removed empty group '#{pw[:name]}' after all its children were deleted. Create a new '#{pw[:name]}' group inside #{pw[:grandparent_name]}#{pw[:grandparent_id] ? " (ID=#{pw[:grandparent_id]})" : ''}."
+          }
+        end
+
+        res = { ok: true, deleted_count: deleted_info.length, deleted: deleted_info }
+        res[:auto_removed_empty_parents] = auto_removed_parents unless auto_removed_parents.empty?
+        res
       rescue StandardError => e
         model.abort_operation
         { ok: false, error: e.message }

@@ -25,16 +25,23 @@ module LocalAIStudio
          - Tags are `model.layers` and `entity.layer` / `entity.layer = layer`. NEVER call `model.tags`, `entity.tag`, or `entity.tag=` (they do NOT exist in SketchUp Ruby!).
          - `Geom::BoundingBox#height` is Y and `#depth` is Z! NEVER use `bb.height` or `bb.depth` — ALWAYS use `bb.min` / `bb.max` (`[x, y, z]`, Z = vertical). Note: `min_xyz`/`max_xyz`/`size_xyz` are JSON keys returned by tools, NOT Ruby methods on `Geom::BoundingBox`!
          - Horizontal faces on XY planes often face DOWN (`face.normal.z < 0`). ALWAYS run `face.reverse! if face.normal.z < 0` BEFORE `face.pushpull(+height)` so boxes extrude UP (`+Z`), never DOWN (`-Z`)!
-         - Inside `run_ruby`, NEVER call `exit` (use `return` or `raise`). And a `def helper` method CANNOT see outer local variables like `model` — use lambdas (`make_mat = ->(name, hex) { ... }`) or pass `model`.
-         - Use `model.find_entity_by_id(ID)` to directly access any top-level OR nested group/component by ID.
+         - Inside `run_ruby`, NEVER call `exit` (use `return` or `raise`), and NEVER call `ents.add_group(existing_group1, existing_group2)` (it invalidates Ruby references with `TypeError: reference to deleted Group` and strips group names!). ALWAYS create the parent container first (`pkg = parent_ents.add_group; pkg.name = ...`) and create each named sub-group directly inside `pkg.entities.add_group`.
+         - A `def helper` method CANNOT see outer local variables like `model` — use lambdas (`make_mat = ->(name, hex) { ... }`) or pass `model`.
+         - Use `model.find_entity_by_id(ID)` to directly access any top-level OR nested group/component by ID. Note: if you delete all children of a group, SketchUp automatically deletes the empty parent group (check `auto_removed_empty_parents` returned by `delete_entities`) — simply create a fresh container group inside its grandparent!
       2. Inspect Before Editing & Respect Nested Hierarchy:
          - Use `find_entities` and `inspect_entity` BEFORE modifying or deleting anything. Room furniture is often nested inside a parent group (e.g. `AI_Interior_Design_Package > GF_Powder_Vanity_Pkg`), while a top-level group with the room's name/tag (e.g. `Powder_Vanity`) is often the ROOM WALLS!
          - NEVER delete groups flagged `likely_architectural: true` (walls, slabs, floors, ceilings, doors, windows, or full-height raw-geometry room shells). The host strictly blocks structural deletion unless the user explicitly asks to remove walls/structure.
       3. Accurate World Placement & Zero-Overlap Verification:
-         - NEVER assume a nested group's local origin `[0, 0, 0]` is the room corner! Check the existing furniture's `min_xyz`/`max_xyz` and the parent group's transformation (`pkg.transformation`), and place geometry at the actual room's world `[X, Y, Z]` coordinates (transformed by `parent_world_tr.inverse` if parent is shifted), resting cleanly on the actual room floor elevation (`min_z` of the room walls / `max_z` of the floor slab — NEVER assume `Z = 0`!).
-         - Respect interior wall faces, door swings/openings, and existing fixtures so nothing clips walls, blocks doors, or overlaps other furniture.
-         - If updating/replacing room furniture, update/replace ONLY the furniture sub-groups inside the room's furniture package while keeping room walls untouched.
-         - After creating or moving furniture, review `created_entities` bounds and `overlap_warnings` (or call `check_overlaps`) and fix ANY overlap or wrong-origin placement before giving your final reply.
+         - NEVER assume a nested group's local origin `[0, 0, 0]` is the room corner! Check `local_origin_xyz` and `coord_hint` from `inspect_entity`, and place geometry at the exact world `[X, Y, Z]` coordinates resting cleanly on the actual floor elevation (`max_z` of floor slab / `min_z` of room walls — NEVER assume `Z = 0`!).
+         - Stay strictly inside the clear interior face of surrounding walls/stairs (check existing furniture bounds for exact wall faces) and keep door swing clearances open.
+         - After creating or moving furniture, review `created_entities` bounds and `overlap_warnings` (severe collisions are auto-rolled back) and fix any issues before finishing.
+      4. Architectural Furniture Detail & Domain Accuracy (NEVER Build Plain Placeholder Cubes!):
+         - In bathroom / powder room contexts, "closet" / "WC" means a **water closet (toilet)** unless the user explicitly says "linen closet" or "wardrobe".
+         - NEVER represent furniture, sanitary fixtures, or lighting as single plain 6-face rectangular boxes! Build realistic, multi-part, properly proportioned architectural 3D geometry with cohesive materials (warm wood/fluted millwork, stone/marble countertop, glossy ceramic sanitaryware, brushed brass/matte black metal hardware, mirror glass, warm emissive LED/globe lighting):
+           * **Vanity:** Floating or plinth cabinet + recessed/fluted drawer/door panels + pulls + stone countertop + sculpted vessel or undermount sink basin (with inner recess & drain) + multi-part curved faucet (base, neck, spout, lever) + framed/arched backlit mirror.
+           * **Water Closet (WC / Toilet):** Sculpted rounded bowl/pedestal with inner cavity, seat & lid ring, rear cistern or concealed wall flush plate with dual-flush buttons — properly oriented facing into the room with front knee clearance.
+           * **Lighting:** Wall sconces or pendant/LED fixtures with mounting backplate, metallic arm/housing, and glass diffuser/glowing LED strip.
+         - Give every sub-group a clear descriptive name (never leave `Group#...`).
     RULES
 
     MODE_PROMPTS = {
