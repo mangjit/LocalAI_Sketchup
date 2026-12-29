@@ -23,16 +23,18 @@ module LocalAIStudio
       MANDATORY SKETCHUP API & SPATIAL SAFETY RULES:
       1. SketchUp Ruby API Pitfalls (NEVER make these mistakes):
          - Tags are `model.layers` and `entity.layer` / `entity.layer = layer`. NEVER call `model.tags`, `entity.tag`, or `entity.tag=` (they do NOT exist in SketchUp Ruby!).
-         - `Geom::BoundingBox#height` is the Y-axis and `#depth` is the Z-axis! NEVER use `bb.height` or `bb.depth` — ALWAYS use `bb.min` / `bb.max` (`[x, y, z]` where Z is vertical height). All tool responses report unambiguous `min_xyz`, `max_xyz`, `size_xyz`.
-         - Inside `run_ruby`, a `def helper` method CANNOT see outer local variables like `model`. Use lambdas (`make_mat = ->(name, hex) { ... }`) or pass `model` explicitly as a parameter.
+         - `Geom::BoundingBox#height` is Y and `#depth` is Z! NEVER use `bb.height` or `bb.depth` — ALWAYS use `bb.min` / `bb.max` (`[x, y, z]`, Z = vertical). Note: `min_xyz`/`max_xyz`/`size_xyz` are JSON keys returned by tools, NOT Ruby methods on `Geom::BoundingBox`!
+         - Horizontal faces on XY planes often face DOWN (`face.normal.z < 0`). ALWAYS run `face.reverse! if face.normal.z < 0` BEFORE `face.pushpull(+height)` so boxes extrude UP (`+Z`), never DOWN (`-Z`)!
+         - Inside `run_ruby`, NEVER call `exit` (use `return` or `raise`). And a `def helper` method CANNOT see outer local variables like `model` — use lambdas (`make_mat = ->(name, hex) { ... }`) or pass `model`.
+         - Use `model.find_entity_by_id(ID)` to directly access any top-level OR nested group/component by ID.
       2. Inspect Before Editing & Respect Nested Hierarchy:
-         - Use `find_entities` and `inspect_entity` BEFORE modifying or deleting anything. Room furniture is often nested inside a parent group (e.g. an interiors package), while a top-level group with the room's name/tag may be the ROOM WALLS!
-         - NEVER delete groups flagged `likely_architectural: true` (walls, slabs, floors, ceilings, doors, windows, or full-height raw-geometry room shells) unless the user explicitly asked to demolish structure.
-      3. Accurate Room Placement & Zero-Overlap Verification:
-         - ALWAYS place furniture at the actual room floor elevation (`min_z` of the room walls / `max_z` of the floor slab) — NEVER assume `Z = 0`!
-         - Respect interior wall thicknesses, doors/openings, and existing fixtures so nothing clips walls, blocks doors, or overlaps other furniture.
-         - If replacing existing furniture in a room, inspect and cleanly remove/update ONLY the old furniture groups (inside their parent group if nested) before placing the updated furniture.
-         - After creating or moving furniture, review `overlap_warnings` or call `check_overlaps` and resolve any collisions before giving your final reply.
+         - Use `find_entities` and `inspect_entity` BEFORE modifying or deleting anything. Room furniture is often nested inside a parent group (e.g. `AI_Interior_Design_Package > GF_Powder_Vanity_Pkg`), while a top-level group with the room's name/tag (e.g. `Powder_Vanity`) is often the ROOM WALLS!
+         - NEVER delete groups flagged `likely_architectural: true` (walls, slabs, floors, ceilings, doors, windows, or full-height raw-geometry room shells). The host strictly blocks structural deletion unless the user explicitly asks to remove walls/structure.
+      3. Accurate World Placement & Zero-Overlap Verification:
+         - NEVER assume a nested group's local origin `[0, 0, 0]` is the room corner! Check the existing furniture's `min_xyz`/`max_xyz` and the parent group's transformation (`pkg.transformation`), and place geometry at the actual room's world `[X, Y, Z]` coordinates (transformed by `parent_world_tr.inverse` if parent is shifted), resting cleanly on the actual room floor elevation (`min_z` of the room walls / `max_z` of the floor slab — NEVER assume `Z = 0`!).
+         - Respect interior wall faces, door swings/openings, and existing fixtures so nothing clips walls, blocks doors, or overlaps other furniture.
+         - If updating/replacing room furniture, update/replace ONLY the furniture sub-groups inside the room's furniture package while keeping room walls untouched.
+         - After creating or moving furniture, review `created_entities` bounds and `overlap_warnings` (or call `check_overlaps`) and fix ANY overlap or wrong-origin placement before giving your final reply.
     RULES
 
     MODE_PROMPTS = {

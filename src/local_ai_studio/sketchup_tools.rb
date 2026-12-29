@@ -632,16 +632,17 @@ module LocalAIStudio
             ov = face_test[:overlap_xyz] || ov
           end
 
+          obh = bounds_hash(c[:bounds]) || {}
           collisions << {
             target_id: t[:id],
             target_name: t[:name],
             collides_with_id: c[:id],
             collides_with_name: c[:name],
             collides_with_tag: c[:tag],
-            collides_with_path: c[:path],
             likely_architectural: c[:arch][:likely_architectural],
-            overlap_inches_xyz: ov.map { |v| v.to_f.round(2) },
-            other_bounds: bounds_hash(c[:bounds])
+            overlap_xyz: ov.map { |v| v.to_f.round(2) },
+            other_min: obh[:min_xyz],
+            other_max: obh[:max_xyz]
           }
           break if collisions.length >= 40
         end
@@ -689,7 +690,7 @@ module LocalAIStudio
         return {
           ok: false,
           blocked_reason: 'structural_protection',
-          error: "Blocked deletion of #{blocked.length} architectural/wall element(s). Do NOT delete room walls or slabs when updating furniture. Inspect nested furniture groups instead (or pass allow_structural_delete: true ONLY if the user explicitly asked to remove walls/structure).",
+          error: "Blocked deletion of #{blocked.length} architectural/wall element(s). Room walls and slabs cannot be deleted when updating furniture. Locate and update only the non-structural furniture sub-groups instead.",
           protected_entities: blocked
         }
       end

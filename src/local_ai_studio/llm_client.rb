@@ -74,12 +74,11 @@ module LocalAIStudio
         type: 'function',
         function: {
           name: 'delete_entities',
-          description: 'Safely delete specific top-level or nested groups/components by entity_ids. Automatically blocks deletion of architectural walls/slabs/shells unless allow_structural_delete is true.',
+          description: 'Safely delete specific top-level or nested furniture/non-structural groups/components by entity_ids. Architectural walls, slabs, floors, doors, windows, and room shells are strictly protected by the host.',
           parameters: {
             type: 'object',
             properties: {
-              entity_ids: { type: 'array', items: { type: 'integer' }, description: 'Entity IDs to delete.' },
-              allow_structural_delete: { type: 'boolean', description: 'Set true ONLY if the user explicitly asked to demolish walls/slabs/structure (default false).' }
+              entity_ids: { type: 'array', items: { type: 'integer' }, description: 'Entity IDs to delete.' }
             },
             required: ['entity_ids']
           }
@@ -153,13 +152,12 @@ module LocalAIStudio
         type: 'function',
         function: {
           name: 'run_ruby',
-          description: 'Execute SketchUp Ruby 3.4 code inside the active model. Wrapped in one undoable operation with automatic architectural-wall delete protection AND automatic post-run overlap checking. IMPORTANT: use model.layers / entity.layer (NEVER model.tags / entity.tag), use bb.min / bb.max for [X,Y,Z] (never confuse bb.height=Y and bb.depth=Z), and use lambdas instead of def when referencing local variables.',
+          description: 'Execute SketchUp Ruby 3.4 code inside the active model. Wrapped in one undoable operation with host-enforced architectural-wall delete protection AND automatic post-run overlap checking. IMPORTANT: use model.find_entity_by_id(ID) for nested groups, model.layers/entity.layer (NEVER tags/tag), face.reverse! if face.normal.z < 0 before pushpull(+h), never call exit, and transform world coordinates by parent_world_tr.inverse when adding geometry inside nested groups.',
           parameters: {
             type: 'object',
             properties: {
               code: { type: 'string', description: 'Valid SketchUp Ruby code.' },
-              operation_name: { type: 'string', description: 'Short Undo label.' },
-              allow_structural_delete: { type: 'boolean', description: 'Default false. Set true ONLY if user explicitly requested deleting walls/slabs/structure.' }
+              operation_name: { type: 'string', description: 'Short Undo label.' }
             },
             required: ['code']
           }
@@ -237,7 +235,19 @@ module LocalAIStudio
       }
     ].freeze
 
+    @active_request = nil
+    @timeout_timer = nil
+    REQUEST_TIMEOUT_SEC = 120
+
+    def self.stop_timeout
+      return unless @timeout_timer
+
+      UI.stop_timer(@timeout_timer)
+      @timeout_timer = nil
+    end
+
     def self.cancel
+      stop_timeout
       return unless @active_request
 
       begin
@@ -332,8 +342,27 @@ module LocalAIStudio
       req.headers = build_headers(settings['api_key'])
       req.body = JSON.generate(payload)
       @active_request = req
+      finished = false
+
+      stop_timeout
+      @timeout_timer = UI.start_timer(REQUEST_TIMEOUT_SEC, false) do
+        @timeout_timer = nil
+        next if finished || @active_request != req
+
+        finished = true
+        begin
+          req.cancel
+        rescue StandardError
+          nil
+        end
+        @active_request = nil
+        callback.call({ ok: false, error: "Request timed out after #{REQUEST_TIMEOUT_SEC}s waiting for #{url}. Try clicking New to keep context concise, or check your LLM server." })
+      end
 
       req.start do |_request, response|
+        next if finished
+        finished = true
+        stop_timeout
         @active_request = nil if @active_request == req
         code = response.status_code.to_i
         body = response.body.to_s

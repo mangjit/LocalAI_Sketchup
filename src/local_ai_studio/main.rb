@@ -23,9 +23,9 @@ module LocalAIStudio
         return
       end
 
-      @conversation ||= []
+      @conversation = []
       @agent_running = false
-      @last_turn_ops ||= 0
+      @last_turn_ops = 0
 
       @dialog = UI::HtmlDialog.new(
         dialog_title: 'Local AI Studio 2',
@@ -345,7 +345,15 @@ module LocalAIStudio
       false
     end
 
+    def user_authorized_structural_delete?(prompt)
+      p = prompt.to_s
+      return false if p.empty?
+
+      !!(p =~ /\b(delete|remove|erase|demolish|knock\s+down|tear\s+down)\b.{0,40}\b(wall|walls|slab|slabs|floor|ceiling|roof|stair|stairs|door|window|structure|structural|partition|shell)\b/i)
+    end
+
     def execute_tool_call(name, args)
+      allow_arch = user_authorized_structural_delete?(@current_user_prompt)
       case name
       when 'get_model_context'
         SketchUpTools.get_model_context
@@ -356,7 +364,7 @@ module LocalAIStudio
       when 'check_overlaps'
         SketchUpTools.check_overlaps(args)
       when 'delete_entities'
-        SketchUpTools.delete_entities(args)
+        SketchUpTools.delete_entities(args.merge('allow_structural_delete' => allow_arch))
       when 'transform_entities'
         SketchUpTools.transform_entities(args)
       when 'paint_entities'
@@ -369,7 +377,7 @@ module LocalAIStudio
         SketchUpTools.run_ruby(
           args['code'].to_s,
           args['operation_name'] || 'Local AI Action',
-          allow_structural_delete: !!args['allow_structural_delete']
+          allow_structural_delete: allow_arch
         )
       when 'create_extension'
         SketchUpTools.create_extension(args)
