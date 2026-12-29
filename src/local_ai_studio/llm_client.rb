@@ -11,19 +11,89 @@ module LocalAIStudio
         type: 'function',
         function: {
           name: 'get_model_context',
-          description: 'Inspect the active SketchUp 2027 model: title, units, entity counts, top-level groups/components with IDs and dimensions, selection, tags, materials, scenes, and camera.',
+          description: 'Inspect the active SketchUp model: units, top-level groups/components (up to 180) AND nested room/interior package children with exact world [X,Y,Z] min_xyz/max_xyz/size_xyz in inches, likely_architectural flags, selection, tags, materials, scenes, and camera.',
           parameters: { type: 'object', properties: {}, required: [] }
         }
       },
       {
         type: 'function',
         function: {
-          name: 'transform_entities',
-          description: 'Move, rotate around Z, scale, or copy selected entities or specific entity IDs in a single undoable step.',
+          name: 'find_entities',
+          description: 'Recursively search top-level AND nested groups/components by name/path query, tag (layer) name, type, or 3D world bounding box region. Use this FIRST to find rooms, walls, and nested furniture packages instead of writing exploratory Ruby scripts.',
           parameters: {
             type: 'object',
             properties: {
-              entity_ids: { type: 'array', items: { type: 'integer' }, description: 'Target entityIDs; omit or empty to use current selection.' },
+              query: { type: 'string', description: 'Case-insensitive space-separated keywords matched against entity name, parent path, and tag.' },
+              tag: { type: 'string', description: 'Filter by SketchUp Tag (layer) name substring.' },
+              type: { type: 'string', enum: %w[Group ComponentInstance], description: 'Optional entity type filter.' },
+              region_min_xyz: { type: 'array', items: { type: 'number' }, description: '[min_x, min_y, min_z] in inches to search within a 3D box.' },
+              region_max_xyz: { type: 'array', items: { type: 'number' }, description: '[max_x, max_y, max_z] in inches to search within a 3D box.' },
+              include_nested: { type: 'boolean', description: 'Search inside nested groups/components (default true).' },
+              max_depth: { type: 'integer', description: 'Max nesting depth 1..6 (default 4).' },
+              limit: { type: 'integer', description: 'Max matches to return (default 50).' }
+            },
+            required: []
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'inspect_entity',
+          description: 'Deeply inspect any top-level or nested group/component by entity_id: exact world min_xyz/max_xyz/size_xyz, likely_architectural warning, direct child groups/components, AND nearby/overlapping entities (such as nested furniture inside a room, floor slab Z, and doors).',
+          parameters: {
+            type: 'object',
+            properties: {
+              entity_id: { type: 'integer', description: 'Target entityID.' },
+              include_nearby: { type: 'boolean', description: 'Include nearby/overlapping visible entities (default true).' },
+              margin_inches: { type: 'number', description: 'Search margin around bounds in inches (default 6.0).' }
+            },
+            required: ['entity_id']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'check_overlaps',
+          description: 'Check whether specific entities (or a proposed 3D box) overlap any existing furniture or clip into wall/floor faces in the model. Always call after placing/moving furniture to guarantee zero collisions.',
+          parameters: {
+            type: 'object',
+            properties: {
+              entity_ids: { type: 'array', items: { type: 'integer' }, description: 'Entity IDs to check for overlaps (omit to use selection).' },
+              box_min_xyz: { type: 'array', items: { type: 'number' }, description: 'Optional proposed placement [min_x, min_y, min_z] in inches.' },
+              box_max_xyz: { type: 'array', items: { type: 'number' }, description: 'Optional proposed placement [max_x, max_y, max_z] in inches.' },
+              tolerance_inches: { type: 'number', description: 'Ignore flush contact <= tolerance (default 0.5 inches).' },
+              ignore_ids: { type: 'array', items: { type: 'integer' }, description: 'Optional entity IDs to ignore.' }
+            },
+            required: []
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'delete_entities',
+          description: 'Safely delete specific top-level or nested groups/components by entity_ids. Automatically blocks deletion of architectural walls/slabs/shells unless allow_structural_delete is true.',
+          parameters: {
+            type: 'object',
+            properties: {
+              entity_ids: { type: 'array', items: { type: 'integer' }, description: 'Entity IDs to delete.' },
+              allow_structural_delete: { type: 'boolean', description: 'Set true ONLY if the user explicitly asked to demolish walls/slabs/structure (default false).' }
+            },
+            required: ['entity_ids']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'transform_entities',
+          description: 'Move, rotate around Z, scale, or array-copy selected entities or specific top-level/nested entity IDs in one undoable step. Automatically checks for overlaps afterward.',
+          parameters: {
+            type: 'object',
+            properties: {
+              entity_ids: { type: 'array', items: { type: 'integer' }, description: 'Target entityIDs (top-level or nested); omit to use current selection.' },
               move_inches: { type: 'array', items: { type: 'number' }, description: '[dx, dy, dz] offset in inches.' },
               rotate_z_deg: { type: 'number', description: 'Rotation angle in degrees around Z axis.' },
               scale: { type: 'number', description: 'Uniform scale factor (e.g. 1.2).' },
@@ -37,7 +107,7 @@ module LocalAIStudio
         type: 'function',
         function: {
           name: 'paint_entities',
-          description: 'Paint selected entities or entity_ids with an existing material name or hex color (#RRGGBB).',
+          description: 'Paint selected entities or top-level/nested entity_ids with an existing material name or hex color (#RRGGBB).',
           parameters: {
             type: 'object',
             properties: {
@@ -53,7 +123,7 @@ module LocalAIStudio
         type: 'function',
         function: {
           name: 'select_and_zoom',
-          description: 'Select specific entity IDs in SketchUp and zoom the viewport camera to them.',
+          description: 'Select specific top-level or nested entity IDs in SketchUp and zoom the viewport camera to them.',
           parameters: {
             type: 'object',
             properties: {
@@ -83,12 +153,13 @@ module LocalAIStudio
         type: 'function',
         function: {
           name: 'run_ruby',
-          description: 'Execute SketchUp Ruby 3.4 code inside the active model. Automatically wrapped in one undoable operation (do NOT call start_operation/commit_operation).',
+          description: 'Execute SketchUp Ruby 3.4 code inside the active model. Wrapped in one undoable operation with automatic architectural-wall delete protection AND automatic post-run overlap checking. IMPORTANT: use model.layers / entity.layer (NEVER model.tags / entity.tag), use bb.min / bb.max for [X,Y,Z] (never confuse bb.height=Y and bb.depth=Z), and use lambdas instead of def when referencing local variables.',
           parameters: {
             type: 'object',
             properties: {
               code: { type: 'string', description: 'Valid SketchUp Ruby code.' },
-              operation_name: { type: 'string', description: 'Short Undo label.' }
+              operation_name: { type: 'string', description: 'Short Undo label.' },
+              allow_structural_delete: { type: 'boolean', description: 'Default false. Set true ONLY if user explicitly requested deleting walls/slabs/structure.' }
             },
             required: ['code']
           }

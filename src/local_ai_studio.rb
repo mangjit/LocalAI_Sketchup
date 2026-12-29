@@ -5,7 +5,7 @@ require 'extensions.rb'
 
 module LocalAIStudio
   EXTENSION_NAME = 'Local AI Studio 2'.freeze unless const_defined?(:EXTENSION_NAME, false)
-  EXTENSION_VERSION = '2.0.0'.freeze unless const_defined?(:EXTENSION_VERSION, false)
+  EXTENSION_VERSION = '2.1.0'.freeze unless const_defined?(:EXTENSION_VERSION, false)
 
   unless const_defined?(:EXTENSION, false)
     PLUGIN_ROOT = File.join(__dir__, 'local_ai_studio').freeze

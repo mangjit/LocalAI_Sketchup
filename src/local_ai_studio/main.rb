@@ -7,7 +7,14 @@ require_relative 'llm_client'
 require_relative 'render_client'
 
 module LocalAIStudio
-  MAX_AGENT_STEPS = 8
+  DEFAULT_MAX_AGENT_STEPS = 20
+
+  MUTATING_TOOLS = %w[
+    transform_entities
+    paint_entities
+    delete_entities
+    run_ruby
+  ].freeze
 
   class << self
     def show_dialog
@@ -18,6 +25,7 @@ module LocalAIStudio
 
       @conversation ||= []
       @agent_running = false
+      @last_turn_ops ||= 0
 
       @dialog = UI::HtmlDialog.new(
         dialog_title: 'Local AI Studio 2',
@@ -50,10 +58,16 @@ module LocalAIStudio
       dlg.add_action_callback('ready') do |_ctx|
         send_to_ui('settings_loaded', Settings.load)
         send_to_ui('mentions_loaded', SketchUpTools.list_mentions)
+        send_to_ui('turn_ops_updated', { count: @last_turn_ops.to_i })
       end
 
       dlg.add_action_callback('refresh_mentions') do |_ctx|
         send_to_ui('mentions_loaded', SketchUpTools.list_mentions)
+      end
+
+      dlg.add_action_callback('reset_default_prompt') do |_ctx|
+        saved = Settings.save({ 'system_prompt' => Settings::DEFAULT_SYSTEM_PROMPT })
+        send_to_ui('settings_saved', { ok: true, settings: saved })
       end
 
       dlg.add_action_callback('zoom_entity') do |_ctx, json_str|
@@ -97,7 +111,9 @@ module LocalAIStudio
         LLMClient.cancel
         @agent_running = false
         @conversation = []
+        @last_turn_ops = 0
         send_to_ui('chat_cleared', { ok: true })
+        send_to_ui('turn_ops_updated', { count: 0 })
       end
 
       dlg.add_action_callback('cancel_request') do |_ctx|
@@ -108,7 +124,17 @@ module LocalAIStudio
       end
 
       dlg.add_action_callback('undo_last') do |_ctx|
-        res = SketchUpTools.undo_last
+        res = SketchUpTools.undo_last(1)
+        @last_turn_ops = [@last_turn_ops.to_i - 1, 0].max if res[:ok]
+        send_to_ui('turn_ops_updated', { count: @last_turn_ops })
+        send_to_ui('toast', res)
+      end
+
+      dlg.add_action_callback('undo_turn') do |_ctx|
+        steps = [@last_turn_ops.to_i, 1].max
+        res = SketchUpTools.undo_last(steps)
+        @last_turn_ops = 0 if res[:ok]
+        send_to_ui('turn_ops_updated', { count: @last_turn_ops })
         send_to_ui('toast', res)
       end
 
@@ -180,6 +206,9 @@ module LocalAIStudio
 
       @conversation ||= []
       @agent_running = true
+      @last_turn_ops = 0
+      @current_user_prompt = prompt
+      send_to_ui('turn_ops_updated', { count: 0 })
 
       user_content = prompt
       if params['attach_viewport']
@@ -196,30 +225,56 @@ module LocalAIStudio
       run_agent_step(settings, 0)
     end
 
+    def build_system_prompt(settings, step_idx)
+      mode = (settings['agent_mode'] || 'auto').to_s
+      mode_hint = Settings::MODE_PROMPTS[mode] || Settings::MODE_PROMPTS['auto']
+      parts = [
+        settings['system_prompt'].to_s.strip,
+        Settings::CORE_RUNTIME_RULES,
+        mode_hint
+      ]
+
+      if step_idx == 0 && mode != 'help'
+        if settings['send_model_context']
+          ctx = SketchUpTools.get_model_context
+          parts << "Current Active SketchUp Model Snapshot (JSON):\n#{JSON.generate(ctx)}"
+        end
+
+        mentions_ctx = SketchUpTools.resolve_prompt_mentions(@current_user_prompt)
+        if mentions_ctx && !mentions_ctx.empty?
+          parts << "Pre-Resolved @Mentions & Nearby Room Context from User Message (JSON):\n#{JSON.generate(mentions_ctx)}"
+        end
+      end
+
+      parts.reject(&:empty?).join("\n\n")
+    end
+
     def run_agent_step(settings, step_idx)
       unless @agent_running
         send_to_ui('chat_done', {})
         return
       end
 
-      if step_idx >= MAX_AGENT_STEPS
-        @agent_running = false
-        send_to_ui('chat_error', { error: "Stopped after #{MAX_AGENT_STEPS} agent tool steps." })
-        return
-      end
+      max_steps = [[(settings['max_agent_steps'] || DEFAULT_MAX_AGENT_STEPS).to_i, 4].max, 40].min
+      force_final = step_idx >= max_steps
 
-      mode = (settings['agent_mode'] || 'auto').to_s
-      mode_hint = Settings::MODE_PROMPTS[mode] || Settings::MODE_PROMPTS['auto']
-      sys_prompt = "#{settings['system_prompt']}\n\n#{mode_hint}"
-      if settings['send_model_context'] && step_idx == 0 && mode != 'help'
-        ctx = SketchUpTools.get_model_context
-        sys_prompt = "#{sys_prompt}\n\nCurrent Active SketchUp Model Snapshot (JSON):\n#{JSON.generate(ctx)}"
+      sys_prompt = build_system_prompt(settings, step_idx)
+      if force_final
+        sys_prompt = "#{sys_prompt}\n\nYou have reached the tool-step budget (#{max_steps} steps). Do NOT call any more tools. Provide a clear, concise summary of what you completed, any warnings/overlaps found, and what (if anything) remains."
       end
 
       api_messages = [{ 'role' => 'system', 'content' => sys_prompt }] + @conversation
-      send_to_ui('chat_status', { text: step_idx == 0 ? "Thinking [#{mode.upcase}] (#{settings['model']})..." : "Agent step #{step_idx + 1}..." })
+      mode = (settings['agent_mode'] || 'auto').to_s
+      status_msg = if force_final
+                     "Summarizing after #{max_steps} tool steps..."
+                   elsif step_idx == 0
+                     "Thinking [#{mode.upcase}] (#{settings['model']})..."
+                   else
+                     "Agent step #{step_idx + 1} / #{max_steps}..."
+                   end
+      send_to_ui('chat_status', { text: status_msg })
 
-      LLMClient.chat_completion(settings, api_messages) do |res|
+      LLMClient.chat_completion(settings, api_messages, allow_tools: !force_final) do |res|
         next unless @agent_running
 
         unless res[:ok]
@@ -229,7 +284,7 @@ module LocalAIStudio
         end
 
         msg = res[:message]
-        tool_calls = msg['tool_calls']
+        tool_calls = force_final ? nil : msg['tool_calls']
 
         if tool_calls.is_a?(Array) && !tool_calls.empty?
           @conversation << {
@@ -253,6 +308,11 @@ module LocalAIStudio
                    end
 
             tool_result = execute_tool_call(fn_name, args)
+            if tool_result.is_a?(Hash) && tool_result[:ok] && mutating_tool_call?(fn_name, args)
+              @last_turn_ops = @last_turn_ops.to_i + 1
+              send_to_ui('turn_ops_updated', { count: @last_turn_ops })
+            end
+
             send_to_ui('chat_tool_event', { name: fn_name, args: args, result: tool_result })
 
             @conversation << {
@@ -279,10 +339,24 @@ module LocalAIStudio
       end
     end
 
+    def mutating_tool_call?(name, args)
+      return true if MUTATING_TOOLS.include?(name)
+      return true if name == 'manage_scenes' && %w[create update delete].include?(args['action'].to_s.downcase)
+      false
+    end
+
     def execute_tool_call(name, args)
       case name
       when 'get_model_context'
         SketchUpTools.get_model_context
+      when 'find_entities'
+        SketchUpTools.find_entities(args)
+      when 'inspect_entity'
+        SketchUpTools.inspect_entity(args)
+      when 'check_overlaps'
+        SketchUpTools.check_overlaps(args)
+      when 'delete_entities'
+        SketchUpTools.delete_entities(args)
       when 'transform_entities'
         SketchUpTools.transform_entities(args)
       when 'paint_entities'
@@ -292,7 +366,11 @@ module LocalAIStudio
       when 'manage_scenes'
         SketchUpTools.manage_scenes(args)
       when 'run_ruby'
-        SketchUpTools.run_ruby(args['code'].to_s, args['operation_name'] || 'Local AI Action')
+        SketchUpTools.run_ruby(
+          args['code'].to_s,
+          args['operation_name'] || 'Local AI Action',
+          allow_structural_delete: !!args['allow_structural_delete']
+        )
       when 'create_extension'
         SketchUpTools.create_extension(args)
       when 'trigger_ai_render'
@@ -308,7 +386,7 @@ module LocalAIStudio
         vp = SketchUpTools.capture_viewport_png(args['width'] || 800, args['height'] || 600)
         vp[:ok] ? { ok: true, path: vp[:path], width: vp[:width], height: vp[:height] } : vp
       when 'undo_last_action'
-        SketchUpTools.undo_last
+        SketchUpTools.undo_last(1)
       else
         { ok: false, error: "Unknown tool: #{name}" }
       end

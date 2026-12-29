@@ -12,17 +12,34 @@ module LocalAIStudio
 
       Core Rules:
       - SketchUp internal units are INCHES. Convert metric/imperial units cleanly (`1.m`, `30.cm`, `100.mm`, `10.feet`).
-      - Prefer the structured tools (`get_model_context`, `transform_entities`, `paint_entities`, `manage_scenes`, `select_and_zoom`, `create_extension`, `trigger_ai_render`, `export_to_layout`, `run_ruby`) when taking action in SketchUp.
+      - Prefer the structured tools (`find_entities`, `inspect_entity`, `check_overlaps`, `delete_entities`, `transform_entities`, `paint_entities`, `manage_scenes`, `select_and_zoom`, `create_extension`, `trigger_ai_render`, `export_to_layout`, `run_ruby`) instead of writing exploratory Ruby scripts.
       - Never call `model.start_operation` or `commit_operation` inside `run_ruby` — the host wraps every execution in a single undoable operation with automatic rollback on errors.
       - Group newly created geometry cleanly (`ents.add_group`), give clear names, and print brief summaries with `puts`.
-      - When the user references entities like `@[GroupName #12345]`, operate on those exact entity IDs.
+      - When the user references entities like `@[GroupName #12345]` or `@Tag:Name`, inspect the resolved context carefully before making edits.
     PROMPT
 
+    # Always injected by main.rb regardless of custom/legacy system_prompt in settings.json
+    CORE_RUNTIME_RULES = <<~RULES.strip
+      MANDATORY SKETCHUP API & SPATIAL SAFETY RULES:
+      1. SketchUp Ruby API Pitfalls (NEVER make these mistakes):
+         - Tags are `model.layers` and `entity.layer` / `entity.layer = layer`. NEVER call `model.tags`, `entity.tag`, or `entity.tag=` (they do NOT exist in SketchUp Ruby!).
+         - `Geom::BoundingBox#height` is the Y-axis and `#depth` is the Z-axis! NEVER use `bb.height` or `bb.depth` — ALWAYS use `bb.min` / `bb.max` (`[x, y, z]` where Z is vertical height). All tool responses report unambiguous `min_xyz`, `max_xyz`, `size_xyz`.
+         - Inside `run_ruby`, a `def helper` method CANNOT see outer local variables like `model`. Use lambdas (`make_mat = ->(name, hex) { ... }`) or pass `model` explicitly as a parameter.
+      2. Inspect Before Editing & Respect Nested Hierarchy:
+         - Use `find_entities` and `inspect_entity` BEFORE modifying or deleting anything. Room furniture is often nested inside a parent group (e.g. an interiors package), while a top-level group with the room's name/tag may be the ROOM WALLS!
+         - NEVER delete groups flagged `likely_architectural: true` (walls, slabs, floors, ceilings, doors, windows, or full-height raw-geometry room shells) unless the user explicitly asked to demolish structure.
+      3. Accurate Room Placement & Zero-Overlap Verification:
+         - ALWAYS place furniture at the actual room floor elevation (`min_z` of the room walls / `max_z` of the floor slab) — NEVER assume `Z = 0`!
+         - Respect interior wall thicknesses, doors/openings, and existing fixtures so nothing clips walls, blocks doors, or overlaps other furniture.
+         - If replacing existing furniture in a room, inspect and cleanly remove/update ONLY the old furniture groups (inside their parent group if nested) before placing the updated furniture.
+         - After creating or moving furniture, review `overlap_warnings` or call `check_overlaps` and resolve any collisions before giving your final reply.
+    RULES
+
     MODE_PROMPTS = {
-      'auto' => 'Mode: AUTO AGENT. Automatically inspect the model, choose the best structured tool or Ruby script, and execute the user request cleanly.',
+      'auto' => 'Mode: AUTO AGENT. Automatically inspect the model, choose the best structured tool or Ruby script, verify zero overlaps, and execute the user request cleanly.',
       'help' => 'Mode: HELP CENTER. Answer SketchUp 2027 workflow, tool, shortcut, LayOut, and troubleshooting questions clearly and concisely. Do NOT modify model geometry unless explicitly asked.',
       'ruby' => 'Mode: RUBY & EXTENSION BUILDER. Write clean SketchUp Ruby 3.4 code or build full reusable SketchUp extensions using the `create_extension` tool. Always explain what the code does.',
-      '3d'   => 'Mode: 3D OBJECT GENERATOR. Build rich, well-proportioned, multi-part 3D SketchUp components with realistic materials and grouped sub-components placed cleanly near the origin or requested location.'
+      '3d'   => 'Mode: 3D OBJECT GENERATOR. Build rich, well-proportioned, multi-part 3D SketchUp components with realistic materials and grouped sub-components. When updating an existing room, ALWAYS inspect the room walls, floor Z elevation, doors, and existing nested furniture first, never delete walls, and verify zero overlaps.'
     }.freeze
 
     DEFAULT_COMFY_WORKFLOW = JSON.pretty_generate({
@@ -79,6 +96,7 @@ module LocalAIStudio
       'agent_mode' => 'auto',
       'temperature' => 0.2,
       'max_tokens' => 4096,
+      'max_agent_steps' => 20,
       'use_tools' => true,
       'auto_run_ruby' => false,
       'send_model_context' => true,
@@ -99,7 +117,15 @@ module LocalAIStudio
       data = DEFAULTS.dup
       if File.exist?(SETTINGS_FILE)
         parsed = JSON.parse(File.read(SETTINGS_FILE, encoding: 'UTF-8'))
-        data.merge!(parsed) if parsed.is_a?(Hash)
+        if parsed.is_a?(Hash)
+          data.merge!(parsed)
+          # Auto-upgrade legacy v1 default system prompt so users get v2.1 tool guidance
+          sp = data['system_prompt'].to_s
+          if sp.start_with?('You are Local AI Studio, an expert SketchUp 2027 Ruby API architect') &&
+             sp.include?('`get_model_context`, `run_ruby`, `capture_viewport`')
+            data['system_prompt'] = DEFAULT_SYSTEM_PROMPT
+          end
+        end
       end
       data
     rescue StandardError => e

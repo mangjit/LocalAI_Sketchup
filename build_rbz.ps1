@@ -8,7 +8,7 @@ $src  = Join-Path $root 'src'
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
-$rbzPath = Join-Path $dist 'LocalAIStudio_v2.0.0.rbz'
+$rbzPath = Join-Path $dist 'LocalAIStudio_v2.1.0.rbz'
 if (Test-Path $rbzPath) { Remove-Item -LiteralPath $rbzPath -Force }
 
 $files = @(
@@ -40,5 +40,5 @@ try {
 } finally { $fs.Dispose() }
 
 $hash = (Get-FileHash -LiteralPath $rbzPath -Algorithm SHA256).Hash.ToLower()
-"$hash  LocalAIStudio_v2.0.0.rbz" | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ASCII
+"$hash  LocalAIStudio_v2.1.0.rbz" | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ASCII
 Write-Output "Built $rbzPath ($((Get-Item $rbzPath).Length) bytes) SHA256=$hash"

@@ -183,7 +183,7 @@
 <div class="app">
   <div class="topbar">
     <div class="brand">
-      <span class="brand-dot"></span> Local AI Studio <span class="ver-tag">2.0</span>
+      <span class="brand-dot"></span> Local AI Studio <span class="ver-tag">2.1</span>
     </div>
     <div class="top-right">
       <div id="modelBadge" class="model-badge" title="Active Model">Not configured</div>
@@ -209,6 +209,7 @@
       </div>
       <div style="display:flex;gap:5px;">
         <button class="btn-mini" id="btnUndo" title="Undo last SketchUp operation">Undo</button>
+        <button class="btn-mini" id="btnUndoTurn" title="Undo all SketchUp operations from the last AI turn" style="display:none;border-color:#f59e0b;color:#fde68a;">Undo Turn</button>
         <button class="btn-mini" id="btnClear" title="Start new conversation">New</button>
       </div>
     </div>
@@ -353,11 +354,15 @@
             <label>Max Tokens</label>
             <input type="number" id="setMaxTokens" step="256" min="256" max="32768" value="4096" />
           </div>
+          <div class="field">
+            <label>Max Steps</label>
+            <input type="number" id="setMaxAgentSteps" step="1" min="4" max="40" value="20" />
+          </div>
         </div>
         <label class="toggle-inline"><input type="checkbox" id="setUseTools" checked /> Enable OpenAI Tool Calling (auto fallback if unsupported)</label>
         <label class="toggle-inline"><input type="checkbox" id="setSendContext" checked /> Include Active Model Context automatically</label>
         <div class="field">
-          <label>System Prompt</label>
+          <label><span>System Prompt</span><button type="button" id="btnResetPrompt" class="btn-mini" style="padding:1px 6px;font-size:10.5px;">Reset Default</button></label>
           <textarea id="setSysPrompt" class="mono" rows="4"></textarea>
         </div>
       </div>
@@ -723,11 +728,18 @@
     const empty = $('emptyState');
     if (empty) empty.style.display = 'none';
     const box = $('messages');
-    const ok = !(ev.result && ev.result.ok === false);
+    const r = ev.result || {};
+    const ok = !(r.ok === false);
+    const blocked = r.blocked_reason === 'structural_protection';
+    const overlaps = (r.overlap_warnings && r.overlap_warnings.length) || (ev.name === 'check_overlaps' && r.collision_count > 0 ? r.collision_count : 0);
+    let badge = '';
+    if (blocked) badge = ' <span style="color:#fde68a;">(Wall/Structure Protected)</span>';
+    else if (overlaps) badge = ` <span style="color:#fca5a5;">(${overlaps} overlap warning${overlaps > 1 ? 's' : ''})</span>`;
+    const icon = blocked ? '&#128737;' : (ok ? '&#9989;' : '&#10060;');
     const det = document.createElement('details');
     det.className = 'tool-card';
     det.innerHTML =
-      `<summary>${ok ? '&#9989;' : '&#10060;'} Tool: <code>${escapeHtml(ev.name)}</code></summary>` +
+      `<summary>${icon} Tool: <code>${escapeHtml(ev.name)}</code>${badge}</summary>` +
       `<pre><b>Args:</b>\n${escapeHtml(JSON.stringify(ev.args, null, 2))}\n\n<b>Result:</b>\n${escapeHtml(JSON.stringify(ev.result, null, 2))}</pre>`;
     box.appendChild(det);
     box.scrollTop = box.scrollHeight;
@@ -750,7 +762,9 @@
   });
   $('btnStop').addEventListener('click', () => callRuby('cancel_request'));
   $('btnUndo').addEventListener('click', () => callRuby('undo_last'));
+  $('btnUndoTurn').addEventListener('click', () => callRuby('undo_turn'));
   $('btnClear').addEventListener('click', () => callRuby('clear_chat'));
+  $('btnResetPrompt').addEventListener('click', () => callRuby('reset_default_prompt'));
   $('chkAutoRun').addEventListener('change', () => {
     state.settings.auto_run_ruby = $('chkAutoRun').checked;
     callRuby('save_settings', { auto_run_ruby: state.settings.auto_run_ruby });
@@ -815,6 +829,7 @@
       agent_mode: state.agentMode,
       temperature: parseFloat($('setTemp').value) || 0.2,
       max_tokens: parseInt($('setMaxTokens').value, 10) || 4096,
+      max_agent_steps: parseInt($('setMaxAgentSteps').value, 10) || 20,
       use_tools: $('setUseTools').checked,
       send_model_context: $('setSendContext').checked,
       auto_run_ruby: $('chkAutoRun').checked,
@@ -836,6 +851,7 @@
     $('setModel').value = s.model || '';
     $('setTemp').value = (s.temperature !== undefined) ? s.temperature : 0.2;
     $('setMaxTokens').value = s.max_tokens || 4096;
+    $('setMaxAgentSteps').value = s.max_agent_steps || 20;
     $('setUseTools').checked = s.use_tools !== false;
     $('setSendContext').checked = s.send_model_context !== false;
     $('chkAutoRun').checked = !!s.auto_run_ruby;
@@ -872,6 +888,13 @@
       switch (eventName) {
         case 'settings_loaded': applySettingsToForm(data); break;
         case 'mentions_loaded': populateMentions(data); break;
+        case 'turn_ops_updated': {
+          const n = (data && data.count) ? Number(data.count) : 0;
+          const b = $('btnUndoTurn');
+          if (n > 1) { b.style.display = 'inline-block'; b.textContent = `Undo Turn (${n})`; }
+          else { b.style.display = 'none'; }
+          break;
+        }
         case 'settings_saved':
           if (data.ok) { applySettingsToForm(data.settings); showToast('Settings saved'); }
           else showToast('Save failed: ' + data.error, true);
