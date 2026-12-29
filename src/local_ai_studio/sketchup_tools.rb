@@ -255,6 +255,59 @@ module LocalAIStudio
     # Context & Pre-Resolution of @Mentions
     # ------------------------------------------------------------------
 
+    # Compact ~2-4 KB overview automatically injected into Step 0 system prompt (prevents huge prompt timeouts)
+    def self.get_model_overview
+      model = Sketchup.active_model
+      return { error: 'No active SketchUp model.' } unless model
+
+      opts = model.options['UnitsOptions']
+      length_unit_map = {
+        0 => 'inches', 1 => 'feet', 2 => 'millimeters',
+        3 => 'centimeters', 4 => 'meters', 5 => 'yards'
+      }
+      unit_name = opts ? (length_unit_map[opts['LengthUnit']] || opts['LengthUnit'].to_s) : 'unknown'
+
+      ents = model.active_entities
+      counts = Hash.new(0)
+      packages = []
+
+      ents.each do |e|
+        counts[e.typename] += 1
+        next unless e.is_a?(Sketchup::Group) && packages.length < 20
+        cc = container_counts(e)
+        if (cc[:sub_groups] + cc[:sub_components]) >= 2
+          packages << {
+            id: e.entityID,
+            name: entity_display_name(e),
+            tag: e.layer ? e.layer.name : 'Untagged',
+            sub_groups: cc[:sub_groups],
+            sub_components: cc[:sub_components]
+          }
+        end
+      end
+
+      selection_summary = model.selection.to_a.first(10).map do |e|
+        bb = e.respond_to?(:bounds) ? e.bounds : nil
+        bh = bounds_hash(bb) || {}
+        { id: e.entityID, name: entity_display_name(e), tag: e.respond_to?(:layer) && e.layer ? e.layer.name : 'Untagged', min_xyz: bh[:min_xyz], max_xyz: bh[:max_xyz] }
+      end
+
+      {
+        title: model.title.empty? ? 'Untitled' : model.title,
+        units: unit_name,
+        note: 'All coordinates are world [X,Y,Z] in INCHES. Use find_entities / inspect_entity to query rooms and nested furniture.',
+        counts: counts,
+        multi_group_containers: packages,
+        selection_count: model.selection.count,
+        selection: selection_summary,
+        tags: model.layers.map(&:name).first(60),
+        scenes: model.pages.map(&:name).first(25),
+        materials_count: model.materials.count
+      }
+    rescue StandardError => e
+      { error: "Failed to build model overview: #{e.message}" }
+    end
+
     def self.get_model_context
       model = Sketchup.active_model
       return { error: 'No active SketchUp model.' } unless model
@@ -282,24 +335,22 @@ module LocalAIStudio
         arch = architectural_classification(e, bb, c_counts)
         name = entity_display_name(e)
 
-        if top_objects.length < 180
+        if top_objects.length < 80
           item = {
             id: e.entityID,
             type: type_name,
             name: name,
             tag: e.layer ? e.layer.name : 'Untagged',
             min_xyz: bh[:min_xyz],
-            max_xyz: bh[:max_xyz],
-            size_xyz: bh[:size_xyz]
+            max_xyz: bh[:max_xyz]
           }
           item[:sub_groups] = c_counts[:sub_groups] if c_counts[:sub_groups] > 0
-          item[:sub_components] = c_counts[:sub_components] if c_counts[:sub_components] > 0
-          item[:likely_architectural] = true if arch[:likely_architectural]
+          item[:arch] = true if arch[:likely_architectural]
           top_objects << item
         end
 
         # Surface direct children of container packages (e.g., AI_Interior_Design_Package)
-        if (c_counts[:sub_groups] + c_counts[:sub_components]) >= 2 && nested_packages.length < 60
+        if (c_counts[:sub_groups] + c_counts[:sub_components]) >= 2 && nested_packages.length < 30
           sub = container_entities(e)
           ptr = e.transformation
           sub.each do |child|
@@ -388,12 +439,11 @@ module LocalAIStudio
         end
         matched_tags.uniq!
         unless matched_tags.empty?
-          resolved[:mentioned_tags] = matched_tags.first(4).map do |tname|
-            ents = find_entities({ 'tag' => tname, 'include_nested' => true, 'limit' => 25 })
-            # Also inspect nearby entities around the first few matched entities so nested room furniture is immediately visible
+          resolved[:mentioned_tags] = matched_tags.first(3).map do |tname|
+            ents = find_entities({ 'tag' => tname, 'include_nested' => true, 'limit' => 12 })
             nearby = []
             if ents[:ok] && ents[:matches].is_a?(Array)
-              ents[:matches].first(3).each do |m|
+              ents[:matches].first(2).each do |m|
                 next unless m[:min_xyz] && m[:max_xyz]
 
                 near = find_entities({
@@ -401,15 +451,21 @@ module LocalAIStudio
                   'region_max_xyz' => m[:max_xyz].map { |v| v + 6.0 },
                   'include_nested' => true,
                   'max_depth' => 3,
-                  'limit' => 50
+                  'limit' => 35
                 })
                 nearby.concat(near[:matches]) if near[:ok] && near[:matches].is_a?(Array)
               end
             end
+            compact = lambda do |x|
+              h = { id: x[:id], name: x[:name], path: x[:path], tag: x[:tag], min_xyz: x[:min_xyz], max_xyz: x[:max_xyz] }
+              h[:sub_groups] = x[:sub_groups] if x[:sub_groups].to_i > 0
+              h[:arch] = true if x[:likely_architectural]
+              h
+            end
             {
               tag: tname,
-              entities_on_tag: ents[:matches] || [],
-              nearby_entities_in_region: nearby.uniq { |x| x[:id] }.first(45)
+              entities_on_tag: (ents[:matches] || []).map(&compact),
+              nearby_in_region: nearby.uniq { |x| x[:id] }.first(22).map(&compact)
             }
           end
         end

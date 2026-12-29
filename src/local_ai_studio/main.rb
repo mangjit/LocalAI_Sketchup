@@ -236,13 +236,13 @@ module LocalAIStudio
 
       if step_idx == 0 && mode != 'help'
         if settings['send_model_context']
-          ctx = SketchUpTools.get_model_context
-          parts << "Current Active SketchUp Model Snapshot (JSON):\n#{JSON.generate(ctx)}"
+          ctx = SketchUpTools.get_model_overview
+          parts << "Active SketchUp Model Overview (JSON):\n#{JSON.generate(ctx)}"
         end
 
         mentions_ctx = SketchUpTools.resolve_prompt_mentions(@current_user_prompt)
         if mentions_ctx && !mentions_ctx.empty?
-          parts << "Pre-Resolved @Mentions & Nearby Room Context from User Message (JSON):\n#{JSON.generate(mentions_ctx)}"
+          parts << "Pre-Resolved @Mentions & Nearby Room Context (JSON):\n#{JSON.generate(mentions_ctx)}"
         end
       end
 
@@ -279,6 +279,8 @@ module LocalAIStudio
 
         unless res[:ok]
           @agent_running = false
+          # Remove dangling failed user turn on step 0 so retries stay clean
+          @conversation.pop if step_idx == 0 && @conversation.last && @conversation.last['role'] == 'user'
           send_to_ui('chat_error', { error: res[:error] })
           next
         end

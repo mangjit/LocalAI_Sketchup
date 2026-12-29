@@ -4,9 +4,9 @@ An open-source alternative to **SketchUp AI Assistant** and **SketchUp AI Render
 
 ## Download & Install (1-Minute Setup)
 
-1. Download **`LocalAIStudio_v2.1.2.rbz`** from the [**Latest Release**](https://github.com/mangjit/LocalAI_Sketchup/releases/latest).
+1. Download **`LocalAIStudio_v2.1.3.rbz`** from the [**Latest Release**](https://github.com/mangjit/LocalAI_Sketchup/releases/latest).
 2. Open **SketchUp** (2024–2027).
-3. Go to **Extensions → Extension Manager → Install Extension…** and select `LocalAIStudio_v2.1.2.rbz`.
+3. Go to **Extensions → Extension Manager → Install Extension…** and select `LocalAIStudio_v2.1.3.rbz`.
 4. Launch from **Extensions → Local AI Studio 2** or the **Local AI Studio 2** toolbar icon.
 
 ## Key Features
@@ -72,7 +72,7 @@ On Windows PowerShell:
 powershell -ExecutionPolicy Bypass -File .\build_rbz.ps1
 ```
 
-This creates a cross-platform (forward-slash ZIP) `dist\LocalAIStudio_v2.1.2.rbz` and `dist\SHA256SUMS.txt`.
+This creates a cross-platform (forward-slash ZIP) `dist\LocalAIStudio_v2.1.3.rbz` and `dist\SHA256SUMS.txt`.
 
 ## License
 

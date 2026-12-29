@@ -237,7 +237,7 @@ module LocalAIStudio
 
     @active_request = nil
     @timeout_timer = nil
-    REQUEST_TIMEOUT_SEC = 120
+    REQUEST_TIMEOUT_SEC = 180
 
     def self.stop_timeout
       return unless @timeout_timer
