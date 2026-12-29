@@ -249,7 +249,7 @@ module LocalAIStudio
       parts.reject(&:empty?).join("\n\n")
     end
 
-    def run_agent_step(settings, step_idx)
+    def run_agent_step(settings, step_idx, retried_length: false)
       unless @agent_running
         send_to_ui('chat_done', {})
         return
@@ -328,6 +328,28 @@ module LocalAIStudio
           run_agent_step(settings, step_idx + 1)
         else
           content = msg['content'].to_s
+          if content.strip.empty?
+            finish_reason = res[:finish_reason].to_s
+            usage = res[:usage] || {}
+            reasoning_tok = usage.dig('completion_tokens_details', 'reasoning_tokens')
+            if finish_reason == 'length' && !retried_length
+              bumped = [[settings['max_tokens'].to_i * 2, 16_384].max, 32_768].min
+              retry_settings = settings.merge('max_tokens' => bumped)
+              send_to_ui('chat_status', { text: "Hit max_tokens during reasoning — retrying with #{bumped} tokens..." })
+              run_agent_step(retry_settings, step_idx, retried_length: true)
+              next
+            end
+
+            @agent_running = false
+            detail = "finish_reason=#{finish_reason.empty? ? 'unknown' : finish_reason}"
+            detail += ", reasoning_tokens=#{reasoning_tok}" if reasoning_tok
+            detail += ", max_tokens=#{settings['max_tokens']}"
+            send_to_ui('chat_error', {
+              error: "Model returned an empty response (#{detail}). Reasoning models can spend all max_tokens thinking before outputting a tool call — try increasing Max Tokens in Settings (e.g. 16384 or 32768) or clicking Send again."
+            })
+            next
+          end
+
           @conversation << { 'role' => 'assistant', 'content' => content }
           @agent_running = false
           send_to_ui('chat_assistant_message', {

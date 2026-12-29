@@ -97,7 +97,7 @@ module LocalAIStudio
       'model' => 'qwen2.5-coder:7b',
       'agent_mode' => 'auto',
       'temperature' => 0.2,
-      'max_tokens' => 4096,
+      'max_tokens' => 16384,
       'max_agent_steps' => 20,
       'use_tools' => true,
       'auto_run_ruby' => false,
@@ -127,6 +127,8 @@ module LocalAIStudio
              sp.include?('`get_model_context`, `run_ruby`, `capture_viewport`')
             data['system_prompt'] = DEFAULT_SYSTEM_PROMPT
           end
+          # Reasoning models (o3/claude-thinking/qwen3) exhaust 4096 max_tokens during thinking
+          data['max_tokens'] = 16384 if data['max_tokens'].to_i == 4096
         end
       end
       data
