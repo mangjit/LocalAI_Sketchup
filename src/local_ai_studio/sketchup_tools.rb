@@ -549,8 +549,18 @@ module LocalAIStudio
         end
       end
 
+      full_tr = rec[:parent_tr] * e.transformation
+      orig = full_tr.origin.to_a.map { |v| v.to_f.round(2) }
+      coord_hint = if orig == [0.0, 0.0, 0.0] && bb && bb.valid? && (bb.min.x.to_f.abs > 10.0 || bb.min.y.to_f.abs > 10.0)
+                     "IMPORTANT: This group's local origin is [0, 0, 0] (IDENTITY). Draw new child geometry directly at WORLD coordinates inside X=#{bb.min.x.to_f.round(1)}..#{bb.max.x.to_f.round(1)}, Y=#{bb.min.y.to_f.round(1)}..#{bb.max.y.to_f.round(1)}, Z=#{bb.min.z.to_f.round(1)}..#{bb.max.z.to_f.round(1)} — do NOT draw at [0, 0, 0]!"
+                   else
+                     "Local origin of this group is at world #{orig.inspect}."
+                   end
+
       summary.merge(
         ok: true,
+        local_origin_xyz: orig,
+        coord_hint: coord_hint,
         children_count: children.length,
         children: children,
         nearby_entities: nearby
@@ -1065,11 +1075,7 @@ module LocalAIStudio
           end
         end
 
-        model.commit_operation if op_started
-        op_started = false
-        model.active_view.invalidate
-
-        # Collect newly created containers (depth 0..2) and auto-check for overlaps
+        # Collect newly created containers (depth 0..2) and check overlaps BEFORE commit
         created = []
         walk_containers(model.entities, IDENTITY, [], 0, 2) do |e, ptr, bb, path, depth|
           next if existing_ids[e.entityID]
@@ -1084,6 +1090,43 @@ module LocalAIStudio
           }
         end
 
+        ov = nil
+        unless created.empty?
+          created_paths = created.map { |c| c[:path] }
+          leaf_new_ids = created.select do |c|
+            !created_paths.any? { |p| p.start_with?("#{c[:path]} > ") }
+          end.map { |c| c[:id] }.first(15)
+
+          if !leaf_new_ids.empty?
+            ov = check_overlaps({ 'entity_ids' => leaf_new_ids, 'tolerance_inches' => 0.5 })
+          end
+        end
+
+        # Auto-rollback if newly created geometry has severe 3D collisions (> 1.5" on all 3 axes)
+        if ov && ov[:ok] && ov[:collisions].is_a?(Array)
+          severe = ov[:collisions].select do |c|
+            ox, oy, oz = c[:overlap_xyz] || [0, 0, 0]
+            ox.to_f > 1.5 && oy.to_f > 1.5 && oz.to_f > 1.5
+          end
+          unless severe.empty?
+            model.abort_operation if op_started
+            op_started = false
+            model.active_view.invalidate
+            return {
+              ok: false,
+              blocked_reason: 'collision_rollback',
+              error: "AUTO-ROLLED BACK: Newly created geometry had #{severe.length} severe overlap(s)/wall-clip(s) (>1.5\" on all axes). Inspect created_entities vs overlap_warnings below — check that you used WORLD coordinates (not local [0,0,0]), placed furniture above floor Z, and reversed downward faces (`face.reverse! if face.normal.z < 0`) before `pushpull`, then retry.",
+              created_entities: created.first(20),
+              overlap_warnings: severe.first(10),
+              stdout: stdout_buf.string[0, 4000]
+            }
+          end
+        end
+
+        model.commit_operation if op_started
+        op_started = false
+        model.active_view.invalidate
+
         response = {
           ok: true,
           result: safe_inspect(result),
@@ -1092,18 +1135,9 @@ module LocalAIStudio
 
         unless created.empty?
           response[:created_entities] = created.first(25)
-          # Check overlaps on leaf-most newly created entities (avoid checking both parent and its own children)
-          created_paths = created.map { |c| c[:path] }
-          leaf_new_ids = created.select do |c|
-            !created_paths.any? { |p| p.start_with?("#{c[:path]} > ") }
-          end.map { |c| c[:id] }.first(15)
-
-          if !leaf_new_ids.empty?
-            ov = check_overlaps({ 'entity_ids' => leaf_new_ids, 'tolerance_inches' => 0.5 })
-            if ov[:ok] && ov[:collision_count].to_i > 0
-              response[:overlap_warnings] = ov[:collisions].first(10)
-              response[:warning_note] = "WARNING: Newly created geometry overlaps #{ov[:collision_count]} existing object(s)/wall(s)! Adjust placement or remove overlapping old furniture before finishing."
-            end
+          if ov && ov[:ok] && ov[:collision_count].to_i > 0
+            response[:overlap_warnings] = ov[:collisions].first(10)
+            response[:warning_note] = "Minor overlap warning (#{ov[:collision_count]} object(s), <=1.5\"). Verify placement if needed."
           end
         end
 
